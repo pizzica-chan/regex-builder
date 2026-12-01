@@ -96,16 +96,25 @@
   const FLAG_TIPS = {
     g: { label: 'すべての一致を探す', desc: '最初の一致で止めずに、文字列の中の一致をすべて探します。付けないと、最初の1つだけを見つけます。「行ごとに判定する」の判定には使いません。', cmp: ['\\d+', '10 個、20 個、30 個', '', 'g'] },
     i: { label: '大文字と小文字を区別しない', desc: '英字の大文字と小文字を同じ文字として扱います。cat は Cat や CAT にも一致し、[a-z] は大文字にも一致します。', cmp: ['cat', 'cat Cat CAT', 'g', 'gi'] },
-    m: { label: '各行の先頭と末尾', desc: '^ と $ を文字列全体の先頭と末尾だけでなく、各行の先頭と末尾にも一致させます。付けないと、^ は文字列の最初、$ は文字列の最後にだけ一致します（Python・Java・PHP・C#・PowerShell の $ は、文字列の最後の改行の直前にも一致します）。', cmp: ['^\\d+', '1. りんご\n2. みかん\n3. ぶどう', 'g', 'gm'] },
+    // 付けないときの $ が最後の改行の直前にも一致する言語では、そのことを書き足す
+    m: { label: '^ と $ を各行の先頭と末尾にも一致させる', desc: () => '付けないと、^ は文字列全体の最初にだけ、$ は文字列全体の最後にだけ一致します。付けると、改行で区切られた各行の先頭と末尾にも一致します。' +
+      (Dialects.dollarBeforeFinal(dialect) ? `${Dialects.subject(dialect)}では付けなくても、$ は文字列の最後の改行の直前に一致します。` : ''), cmp: ['^\\d+', '1. りんご\n2. みかん\n3. ぶどう', 'g', 'gm'] },
     s: { label: '. を改行にも一致させる', desc: '. を、改行を含むどんな文字にも一致させます。付けないと . は改行に一致しないので、行をまたいで一致させられません。', cmp: ['「.+」', '「1行目\n2行目」', 'g', 'gs'] },
     u: { label: 'Unicode モード', desc: '\\p{…} で文字の種類（漢字やひらがななど）を指定できるようになり、絵文字のような文字も1文字として数えます。書き方の誤りを厳しく調べるので、付けないと通る書き方がエラーになることがあります。', cmp: ['\\p{Script=Han}+', '日本語の文章', 'g', 'gu'] },
     y: { label: '位置を固定して探す', desc: '前の一致の終わり（最初は文字列の先頭）の位置でだけ一致を調べ、その先は探しません。一致が途切れたところで止まるので、先頭から続く部分だけを取り出せます。「行ごとに判定する」の判定には使いません。', cmp: ['[A-Z]\\d', 'A1B2C3 D4', 'g', 'gy'] },
   };
 
+  // 「全体から探す」の説明。行をまたいで、一致した部分をすべて拾う例を見せる
+  const FIND_TIP = {
+    label: '全体から探す',
+    desc: 'テスト文字列全体を 1 つの文字列として調べ、一致した部分を表に出します。改行をまたいで一致することもあります。グループに一致した部分も表で確かめられます。',
+    ex: ['\\d+', '10 個\n20 個と 30 個'],
+  };
+
   // 「行ごとに判定する」の説明。lines: [例のパターン, 例の行]。行ごとに一致するかを並べて見せる
   const LINE_TIP = {
     label: '行ごとに判定する',
-    desc: 'テスト文字列の各行を別々の文字列として調べ、一致するかを行ごとに表に出します。それぞれの行で「一致するはず」か「一致しないはず」を選ぶと、期待どおりかを判定します。行ごとに調べるので、m フラグがなくても ^ と $ は各行の先頭と末尾に一致します。g と y のフラグは使いません。',
+    desc: 'テスト文字列の各行を別々の文字列として調べ、一致するかを行ごとに表に出します。表では一致した部分に色を付け、行全体が一致したか一部だけが一致したかを示します。それぞれの行で「一致するはず」か「一致しないはず」を選ぶと、期待どおりかを判定します。行ごとに調べるので、m フラグがなくても ^ と $ は各行の先頭と末尾に一致します。g と y のフラグは使いません。',
     lines: ['^\\d{3}-\\d{4}$', ['123-4567', '1234567', '〒123-4567']],
   };
 
@@ -298,7 +307,7 @@
     // POSIX の方言では、フラグやボタンの説明の例も POSIX の書き方にする（toPosix は、もう一度通しても変わらない）
     const code = toPosix(rawCode);
     let html = `<div class="tip-head"><strong>${esc(item.label)}</strong>${code ? `<code>${esc(code)}</code>` : ''}</div>`;
-    html += `<p>${esc(item.desc)}</p>`;
+    html += `<p>${esc(typeof item.desc === 'function' ? item.desc() : item.desc)}</p>`;
     if (item.ex) html += exampleBlock('例', toPosix(item.ex[0]), item.ex[1], 'g', false);
     if (item.cmp) {
       const [raw, text, off, on] = item.cmp;
@@ -791,7 +800,8 @@
   const testView = $('test-view');
   const GROUP_COLORS = 6;
   // 最後に表示した一致。表の行にマウスを乗せたときに、色分けを描き直すのに使う
-  const tv = { matches: [], focus: -1 };
+  // perLine が true なら、行ごとの判定の一致。行が違えば一致どうしは隣り合わないので、色を交互に変えない
+  const tv = { matches: [], focus: -1, perLine: false };
 
   function renderTestView() {
     const text = testEl.value;
@@ -812,7 +822,7 @@
     const keyAt = (i) => {
       const k = matchAt[i];
       let cls = '';
-      if (k >= 0) cls += ` m m${k % 2}${k === tv.focus ? ' m-focus' : ''}`;
+      if (k >= 0) cls += ` m m${tv.perLine ? 0 : k % 2}${k === tv.focus ? ' m-focus' : ''}`;
       if (groupAt[i]) cls += ` g g${(groupAt[i] - 1) % GROUP_COLORS}`;
       return cls.trim();
     };
@@ -839,31 +849,76 @@
 
   // ---------- 行ごとの判定 ----------
 
+  // テストの仕方の 2 つのラジオボタン。lineModeEl.checked が true なら「行ごとに判定する」
   const lineModeEl = $('line-mode');
+  const findModeEl = $('find-mode');
+  const TEST_PLACEHOLDER = {
+    find: 'ここに文字列を入れると、一致した部分に色が付きます',
+    line: '調べたい例を 1 行に 1 つずつ入れると、行ごとに一致するかを判定します',
+  };
+
+  // ラジオボタンは、片方の checked を false にしても、もう片方が選ばれないので、両方を設定する
+  function setLineMode(on) {
+    lineModeEl.checked = on;
+    findModeEl.checked = !on;
+    testEl.placeholder = TEST_PLACEHOLDER[on ? 'line' : 'find'];
+  }
   // 行の中身 → 期待（'+' は一致するはず、'-' は一致しないはず）。行を書き換えても、同じ中身の行には期待が残る
   const expectations = new Map();
   let lastLineHits = null;
 
   const testLines = () => testEl.value.split('\n').map((l) => l.replace(/\r$/, '')).slice(0, MAX_LINES);
 
+  // hit は、一致した範囲 [始まり, 終わり]、範囲の分からない一致（true）、一致なし（false）のどれか（match-core.js）
   function judge(hit, expect) {
     if (!expect) return '';
-    return (expect === '+') === hit ? 'ok' : 'ng';
+    return (expect === '+') === !!hit ? 'ok' : 'ng';
   }
 
-  // 期待どおりの行の数と、期待を選んだ行の数
-  function lineScore() {
+  // 空でない行の数、一致した行の数、期待を選んだ行の数、期待どおりの行の数
+  function lineStats() {
     if (!lastLineHits) return null;
-    const lines = testLines();
-    let ok = 0;
-    let total = 0;
-    lines.forEach((line, k) => {
+    const stats = { shown: 0, hits: 0, total: 0, ok: 0 };
+    testLines().forEach((line, k) => {
+      if (line === '') return;
+      stats.shown++;
+      if (lastLineHits[k]) stats.hits++;
       const result = judge(lastLineHits[k], expectations.get(line));
       if (!result) return;
-      total++;
-      if (result === 'ok') ok++;
+      stats.total++;
+      if (result === 'ok') stats.ok++;
     });
-    return { ok, total };
+    return stats;
+  }
+
+  // 一致の結果の言葉。行全体か一部かを分けて、^ と $ を付け忘れたときに気づけるようにする
+  function lineResult(line, hit) {
+    if (!hit) return '<span class="none">一致しない</span>';
+    if (hit === true) return '一致する';
+    if (hit[0] === hit[1]) return '長さ 0 で一致';
+    return hit[0] === 0 && hit[1] === line.length ? '行全体が一致' : '一部が一致';
+  }
+
+  function lineHtml(line, hit) {
+    if (!Array.isArray(hit)) return esc(line);
+    const [s, e] = hit;
+    const mid = s === e ? '<span class="line-empty" aria-hidden="true"></span>' : `<mark>${esc(line.slice(s, e))}</mark>`;
+    return esc(line.slice(0, s)) + mid + esc(line.slice(e));
+  }
+
+  // テスト文字列の色付けに使う、行ごとの一致。位置はテスト文字列の中の位置に直す。
+  // 空の行は、表と行の数に入れないので、色付けもしない（^ のような長さ 0 の一致が空の行にも出ないように）
+  function lineMatches() {
+    const matches = [];
+    let offset = 0;
+    testEl.value.split('\n').slice(0, MAX_LINES).forEach((raw, k) => {
+      const hit = lastLineHits[k];
+      if (Array.isArray(hit) && raw.replace(/\r$/, '') !== '') {
+        matches.push({ index: offset + hit[0], text: raw.slice(hit[0], hit[1]), groups: [], ranges: null });
+      }
+      offset += raw.length + 1;
+    });
+    return matches;
   }
 
   function renderLines() {
@@ -872,48 +927,79 @@
     const summary = $('line-summary');
     panel.hidden = !lineModeEl.checked;
     if (!lineModeEl.checked) return;
-    if (!lastLineHits) { table.innerHTML = ''; summary.textContent = ''; return; }
-    const lines = testLines();
-    let hits = 0;
-    let shown = 0;
+    const stats = lineStats();
+    $('line-snapshot').disabled = !stats || !stats.shown;
+    $('line-clear').disabled = !expectations.size;
+    if (!stats) { table.innerHTML = ''; summary.textContent = ''; summary.className = 'line-summary'; return; }
+    if (!stats.shown) { table.innerHTML = ''; summary.textContent = '空でない行がありません。'; summary.className = 'line-summary'; return; }
+    // 期待を1つも選んでいないときは、判定の列を出さない
+    const withVerdict = stats.total > 0;
     let rows = '';
-    lines.forEach((line, k) => {
+    testLines().forEach((line, k) => {
       if (line === '') return;
-      shown++;
       const hit = lastLineHits[k];
-      if (hit) hits++;
       const expect = expectations.get(line) || '';
       const result = judge(hit, expect);
-      const opt = (v, label) => `<option value="${v}"${expect === v ? ' selected' : ''}>${label}</option>`;
-      rows += `<tr class="${result}"><td>${k + 1}</td><td><code>${esc(line)}</code></td>` +
-        `<td>${hit ? '一致する' : '<span class="none">一致しない</span>'}</td>` +
-        `<td><select data-line="${k}" aria-label="${k + 1}行目の期待">${opt('', '指定なし')}${opt('+', '一致するはず')}${opt('-', '一致しないはず')}</select></td>` +
-        `<td class="verdict">${result === 'ok' ? '期待どおり' : result === 'ng' ? '期待と違う' : ''}</td></tr>`;
+      const btn = (v, label) => `<button type="button" data-line="${k}" data-expect="${v}" aria-pressed="${expect === v}">${label}</button>`;
+      rows += `<tr class="${result}"><td>${k + 1}</td><td><code>${lineHtml(line, hit)}</code></td>` +
+        `<td class="line-result">${lineResult(line, hit)}</td>` +
+        `<td><div class="expect" role="group" aria-label="${k + 1}行目の期待">${btn('+', '一致するはず')}${btn('-', '一致しないはず')}</div></td>` +
+        (withVerdict ? `<td class="verdict">${result === 'ok' ? '期待どおり' : result === 'ng' ? '期待と違う' : ''}</td>` : '') + '</tr>';
     });
-    if (!shown) { table.innerHTML = ''; summary.textContent = '空でない行がありません。'; return; }
-    const score = lineScore();
-    let text = `${shown}行のうち、一致する行は ${hits}行です。`;
-    if (score.total) text += `期待を選んだ ${score.total}行のうち、${score.ok}行が期待どおりです。`;
-    const total = testEl.value.split('\n').length;
-    if (total > MAX_LINES) text += `（${MAX_LINES}行目までを調べています）`;
+    let text = `${stats.shown}行のうち、一致する行は ${stats.hits}行です。`;
+    if (withVerdict) text += `期待を選んだ ${stats.total}行のうち、${stats.ok}行が期待どおりです。`;
+    else text += '各行の期待を選ぶと、期待どおりかを判定します。';
+    if (testEl.value.split('\n').length > MAX_LINES) text += `（${MAX_LINES}行目までを調べています）`;
     summary.textContent = text;
-    summary.className = `line-summary${score.total ? (score.ok === score.total ? ' ok' : ' ng') : ''}`;
-    table.innerHTML = '<div class="table-wrap"><table><thead><tr><th>行</th><th>中身</th><th>結果</th><th>期待</th><th>判定</th></tr></thead>' +
-      `<tbody>${rows}</tbody></table></div>`;
+    summary.className = `line-summary${withVerdict ? (stats.ok === stats.total ? ' ok' : ' ng') : ''}`;
+    table.innerHTML = '<div class="table-wrap"><table class="lines"><thead><tr><th>行</th><th>中身</th><th>結果</th><th>期待</th>' +
+      `${withVerdict ? '<th>判定</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>`;
+  }
+
+  function expectationsChanged() {
+    renderLines();
+    renderBadge();
+    saveToHash(patternEl.value, currentFlags());
   }
 
   function setupLines() {
+    attachTip(findModeEl.closest('label'), FIND_TIP, '', findModeEl);
     attachTip(lineModeEl.closest('label'), LINE_TIP, '', lineModeEl);
-    lineModeEl.addEventListener('change', update);
-    $('line-table').addEventListener('change', (e) => {
-      const sel = e.target.closest('select[data-line]');
-      if (!sel) return;
-      const line = testLines()[Number(sel.dataset.line)];
-      if (sel.value) expectations.set(line, sel.value);
-      else expectations.delete(line);
-      renderLines();
-      renderBadge();
-      saveToHash(patternEl.value, currentFlags());
+    $('match-count').addEventListener('click', (e) => {
+      if (!e.target.closest('#switch-to-lines')) return;
+      setLineMode(true);
+      update();
+      lineModeEl.focus({ preventScroll: true });
+    });
+    // change は、選ばれた側のラジオボタンにだけ起きるので、両方で受ける
+    for (const el of [findModeEl, lineModeEl]) {
+      el.addEventListener('change', () => {
+        setLineMode(lineModeEl.checked);
+        update();
+      });
+    }
+    // 押したボタンをもう一度押すと、期待を選んでいない状態に戻す
+    $('line-table').addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-expect]');
+      if (!btn) return;
+      const line = testLines()[Number(btn.dataset.line)];
+      if (expectations.get(line) === btn.dataset.expect) expectations.delete(line);
+      else expectations.set(line, btn.dataset.expect);
+      expectationsChanged();
+      // 表を作り直すので、キーボードで続けて操作できるように、押したボタンにフォーカスを戻す
+      const again = $('line-table').querySelector(`button[data-line="${btn.dataset.line}"][data-expect="${btn.dataset.expect}"]`);
+      if (again) again.focus({ preventScroll: true });
+    });
+    $('line-snapshot').addEventListener('click', () => {
+      if (!lastLineHits) return;
+      testLines().forEach((line, k) => {
+        if (line !== '') expectations.set(line, lastLineHits[k] ? '+' : '-');
+      });
+      expectationsChanged();
+    });
+    $('line-clear').addEventListener('click', () => {
+      expectations.clear();
+      expectationsChanged();
     });
   }
 
@@ -930,11 +1016,18 @@
     else if (badge.state === 'timeout') { text = '時間がかかるので打ち切りました'; cls = 'ng'; }
     else if (badge.state === 'untestable') { text = 'テストの欄では動かせません'; cls = 'ng'; }
     else if (badge.state === 'done') {
-      text = badge.count ? `${badge.count}${badge.count >= MAX_MATCHES ? '件以上' : '件'}の一致` : '一致なし';
-      const score = lineModeEl.checked ? lineScore() : null;
-      if (score && score.total) {
-        text += `・期待どおり ${score.ok}/${score.total}行`;
-        cls = score.ok === score.total ? 'ok' : 'ng';
+      const stats = lineModeEl.checked ? lineStats() : null;
+      if (stats && !stats.shown) {
+        text = '空でない行がありません';
+      } else if (stats) {
+        // 行ごとに判定するときは、一致の件数ではなく、一致した行の数を出す
+        text = `一致する行 ${stats.hits}/${stats.shown}行`;
+        if (stats.total) {
+          text += `・期待どおり ${stats.ok}/${stats.total}行`;
+          cls = stats.ok === stats.total ? 'ok' : 'ng';
+        }
+      } else {
+        text = badge.count ? `${badge.count}${badge.count >= MAX_MATCHES ? '件以上' : '件'}の一致` : '一致なし';
       }
     }
     el.hidden = !text;
@@ -1012,6 +1105,7 @@
 
   function clearMatches(countText) {
     tv.matches = [];
+    tv.perLine = false;
     tv.focus = -1;
     renderTestView();
     $('match-table').innerHTML = '';
@@ -1045,8 +1139,9 @@
       return;
     }
 
+    // 行ごとに判定するときは、文字列全体での一致を表示しないので、行ごとにだけ調べる（計算の時間を延ばさないため）
     const lines = lineModeEl.checked ? testLines() : undefined;
-    const result = await findMatches(re, text, lines);
+    const result = await findMatches(re, lines ? '' : text, lines);
     if (result.stale) return; // あとから入力された内容の結果を待つ
     if (result.timeout) {
       badge.state = 'timeout';
@@ -1057,14 +1152,36 @@
     }
 
     const { matches } = result;
-    tv.matches = matches;
+    lastLineHits = result.lineHits || null;
+    // 全体から探して一致しなかった複数行の文字列は、行ごとにも調べ、一致する行があれば知らせる。
+    // 一致したときは調べない（計算の時間が延びて、打ち切りの時間を超えないように）。打ち切ったときは知らせない
+    if (!lineModeEl.checked && !matches.length && text.includes('\n')) {
+      const extra = await findMatches(re, '', testLines());
+      if (extra.stale) return;
+      lastLineHits = extra.timeout ? null : extra.lineHits || null;
+    }
+    // 行ごとに判定するときは、色付けも行ごとの一致にして、文字列全体での一致の表は出さない（判定の表と食い違って見えるため）
+    const perLine = lineModeEl.checked && lastLineHits;
+    tv.matches = perLine ? lineMatches() : matches;
+    tv.perLine = !!perLine;
     tv.focus = -1;
     renderTestView();
-    $('match-count').textContent = matches.length
-      ? `${matches.length}${matches.length >= MAX_MATCHES ? '件以上' : '件'}の一致${re.global ? '' : '（g フラグがないので、最初の1件だけ）'}。表の行にマウスを乗せると、上の文字列の対応する一致に枠が付きます。`
-      : '一致しませんでした。';
-    renderMatchTable(matches);
-    lastLineHits = result.lineHits || null;
+    if (perLine) {
+      $('match-count').textContent = '';
+      renderMatchTable([]);
+    } else {
+      const stats = !matches.length && lastLineHits ? lineStats() : null;
+      if (stats && stats.hits) {
+        // ^ と $ を各行に当てはめるつもりで、m フラグを付け忘れたときに多い
+        $('match-count').innerHTML = `一致しませんでした。各行を別々の文字列として調べると、${stats.shown}行のうち ${stats.hits}行が一致します。` +
+          '<button type="button" id="switch-to-lines" class="head-button">行ごとに判定する</button>';
+      } else {
+        $('match-count').textContent = matches.length
+          ? `${matches.length}${matches.length >= MAX_MATCHES ? '件以上' : '件'}の一致${re.global ? '' : '（g フラグがないので、最初の1件だけ）'}。表の行にマウスを乗せると、上の文字列の対応する一致に枠が付きます。`
+          : '一致しませんでした。';
+      }
+      renderMatchTable(matches);
+    }
     renderLines();
     badge.state = 'done';
     badge.count = matches.length;
@@ -1196,7 +1313,7 @@
     patternEl.value = (p.get('p') || '').replace(/\r/g, '\\r').replace(/\n/g, '\\n');
     setFlags(p.get('f') ?? '');
     testEl.value = p.get('t') || '';
-    lineModeEl.checked = p.get('l') === '1';
+    setLineMode(p.get('l') === '1');
     const marks = p.get('e') || '';
     testLines().forEach((line, k) => {
       if (marks[k] === '+' || marks[k] === '-') expectations.set(line, marks[k]);
@@ -1255,7 +1372,7 @@
     setValue(testEl, s.test);
     setValue(patternEl, s.pattern);
     setFlags(s.flags);
-    lineModeEl.checked = s.lineMode;
+    setLineMode(s.lineMode);
     update();
   }
 

@@ -121,21 +121,29 @@
       <section class="panel card tester" data-card="tester" aria-labelledby="tester-title">
         <div class="card-head">
           <h2 id="tester-title">テスト</h2>
-          <label class="head-option"><input type="checkbox" id="line-mode"> 行ごとに判定する</label>
+          <div class="mode-switch" role="radiogroup" aria-label="テストの仕方">
+            <label><input type="radio" name="test-mode" id="find-mode" value="find" autocomplete="off" checked><span>全体から探す</span></label>
+            <label><input type="radio" name="test-mode" id="line-mode" value="line" autocomplete="off"><span>行ごとに判定する</span></label>
+          </div>
         </div>
         <div class="editor test-editor">
           <div id="test-view" class="editor-view" aria-hidden="true"></div>
           <textarea id="test-input" rows="5" spellcheck="false" aria-label="テスト文字列" placeholder="ここに文字列を入れると、一致した部分に色が付きます"></textarea>
         </div>
         <p id="match-count" class="match-count"></p>
-        <ul id="dialect-notes" class="notes" hidden></ul>
-        <div id="match-table"></div>
-        <div id="line-panel" hidden>
-          <h3>行ごとの判定</h3>
-          <p class="hint">各行を別々の文字列として調べます（g と y のフラグは使いません）。行ごとに「一致するはず」か「一致しないはず」を選ぶと、期待どおりかを表示します。</p>
-          <p id="line-summary" class="line-summary"></p>
+        <div id="line-panel" class="line-panel" hidden>
+          <p class="hint">各行を別々の文字列として調べます。上のテスト文字列の色付けも行ごとに調べた結果です（g と y のフラグは使いません）。</p>
+          <div class="line-head">
+            <p id="line-summary" class="line-summary"></p>
+            <div class="line-actions">
+              <button type="button" id="line-snapshot" class="head-button" title="今の結果をすべての行の期待として選びます。正規表現を直したあとで、結果が変わった行が分かります">今の結果を期待にする</button>
+              <button type="button" id="line-clear" class="head-button">期待をすべて消す</button>
+            </div>
+          </div>
           <div id="line-table"></div>
         </div>
+        <ul id="dialect-notes" class="notes" hidden></ul>
+        <div id="match-table"></div>
         <details id="sample" class="sample" open>
           <summary><span id="sample-title">コード例</span></summary>
           <div class="sample-head">

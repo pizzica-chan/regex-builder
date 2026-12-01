@@ -219,12 +219,26 @@
       offset += line.length + 1;
     }
     let lineHits = null;
-    // 行ごとの判定: filter で行を選び、後方参照があるときは、さらに一致があるかを確かめる（filter は後方参照を何にでも一致させる）
+    // 行ごとの判定: filter で行を選び、後方参照があるときは、さらに一致があるかを確かめる（filter は後方参照を何にでも一致させる）。
+    // 一致した範囲を [始まり, 終わり]（行の中の UTF-16 の位置）で返す。filter で選んだのに範囲が求まらない行は true にする。
+    // grep は長さ 0 の一致を出さないので、長さのある一致を先に探し、なければ長さ 0 の一致を返す（長さ 0 の一致でも行は選ばれる）
     if (lines) {
       lineHits = lines.map((line) => {
         const chars = [...line];
         if (lineOk && !lineOk(chars, 0)) return false;
-        return lineOk && !program.refs ? true : !!longest(chars, 0);
+        let found = null;
+        let empty = null;
+        for (let p = 0; p <= chars.length;) {
+          const m = longest(chars, p);
+          if (!m) break;
+          if (m.end > m.start) { found = m; break; }
+          if (!empty) empty = m;
+          p = m.start + 1;
+        }
+        const m = found || empty;
+        if (!m) return lineOk && !program.refs ? true : false;
+        const unitAt = (n) => chars.slice(0, n).join('').length;
+        return [unitAt(m.start), unitAt(m.end)];
       });
     }
     return { matches, lineHits };
@@ -283,7 +297,8 @@
   // lines を渡すと、各行を別々の文字列として調べ、一致したかを lineHits に入れる
   function findAll(source, flags, text, max, lines, groupMap, emptyMode = '', program = null) {
     if (program && program.perLine) {
-      const lineHits = lines ? findAll(source, flags, '', 0, lines, groupMap).lineHits : null;
+      // 行ごとの判定にも、絵文字などの途中の長さ 0 の一致を飛ばす指定（codePoints）を渡す
+      const lineHits = lines ? findAll(source, flags, '', 0, lines, groupMap, '', program.codePoints ? { codePoints: true } : null).lineHits : null;
       return { matches: findAllPerLine(source, flags, text, max, groupMap, !!program.codePoints), lineHits };
     }
     if (program && program.states) {
@@ -312,8 +327,16 @@
         }
         offset += line.length + 1;
       }
-      const hits = lines ? findAll(source, flags, '', 0, lines, groupMap).lineHits : null;
-      return { matches, lineHits: hits && lineOk ? hits.map((h, k) => h && !!lineOk([...lines[k]], 0)) : hits };
+      // 行ごとの判定も grep に合わせ、長さ 0 の一致しか見つからなかった行は、あとに長さのある一致があればそちらの範囲にする
+      const nonEmpty = (line) => {
+        for (const m of line.matchAll(compile(source, `${flags.replace(/[gy]/g, '')}g`))) {
+          if (m[0]) return [m.index, m.index + m[0].length];
+        }
+        return null;
+      };
+      let hits = lines ? findAll(source, flags, '', 0, lines, groupMap).lineHits : null;
+      if (hits) hits = hits.map((h, k) => (Array.isArray(h) && h[0] === h[1] ? nonEmpty(lines[k]) || h : h));
+      return { matches, lineHits: hits && lineOk ? hits.map((h, k) => (h && lineOk([...lines[k]], 0) ? h : false)) : hits };
     }
     // 文字の単位で探す言語では、絵文字などの途中（UTF-16 の 2 つの単位の間）の長さ 0 の一致を出さない（translate.js の codePoints）。
     // g フラグがないときも、途中の一致を飛ばして最初の一致を探すため、g を付けて探す
@@ -335,10 +358,22 @@
       matches = matches.filter((m) => m.text || !midPair(text, m.index));
       if (!flags.includes('g')) matches = matches.slice(0, 1);
     }
+    // 行ごとの判定。一致した範囲を [始まり, 終わり] で、一致しなければ false を返す。
+    // 文字の単位で探す言語では、上の一致と同じく、絵文字などの途中の長さ 0 の一致を飛ばす（直る前の V8 の不具合。translate.js の codePoints）
     let lineHits = null;
     if (lines) {
-      const one = new RegExp(source, flags.replace(/[gy]/g, ''));
-      lineHits = lines.map((line) => one.test(line));
+      const one = dropMid ? null : new RegExp(source, flags.replace(/[gy]/g, ''));
+      const all = dropMid ? new RegExp(source, `${flags.replace(/[gy]/g, '')}g`) : null;
+      lineHits = lines.map((line) => {
+        if (all) {
+          for (const m of line.matchAll(all)) {
+            if (m[0] || !midPair(line, m.index)) return [m.index, m.index + m[0].length];
+          }
+          return false;
+        }
+        const m = one.exec(line);
+        return m ? [m.index, m.index + m[0].length] : false;
+      });
     }
     return { matches, lineHits };
   }

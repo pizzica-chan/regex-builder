@@ -120,7 +120,38 @@ h3 { margin: 16px 0 6px; font-size: 0.95rem; }
 }
 .card-head h2 { margin: 0; }
 .head-button { font-size: 0.85rem; padding: 2px 10px; }
-.head-option { font-size: 0.9rem; cursor: pointer; white-space: nowrap; }
+/* テストの仕方の切り替え。ラジオボタンを隠し、選んだ側を浮き出たボタンのように見せる */
+.mode-switch {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--lit-bg);
+}
+.mode-switch label { position: relative; cursor: pointer; }
+.mode-switch input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.mode-switch span {
+  display: block;
+  padding: 2px 12px;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.mode-switch label:hover span { color: var(--text); }
+.mode-switch input:checked + span {
+  background: var(--surface);
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--border);
+}
+.mode-switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Windows のハイコントラストのように、OS が色を決める表示では背景の色が消えるので、選んだ側を枠で示す */
+@media (forced-colors: active) {
+  .mode-switch input:checked + span { outline: 2px solid Highlight; }
+  .expect button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+}
 
 .badge {
   font-size: 0.85rem;
@@ -504,6 +535,7 @@ button:hover { border-color: var(--accent); }
 .test-editor .empty-match.m-focus { outline: 0; box-shadow: 0 0 0 2px var(--accent); }
 
 .match-count { margin: 8px 0; color: var(--muted); font-size: 0.9rem; }
+#switch-to-lines { margin-left: 8px; }
 
 .table-wrap { overflow-x: auto; margin-top: 12px; }
 table { border-collapse: collapse; font-size: 0.9rem; min-width: 100%; }
@@ -529,12 +561,46 @@ table.matches tbody tr[data-match]:hover, table.matches tbody tr[data-match]:foc
 .swatch.g5 { background: var(--g5); }
 
 /* 行ごとの判定 */
-.line-summary { margin: 0 0 4px; font-size: 0.9rem; }
+.line-panel { margin-top: 8px; }
+.line-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.line-summary { margin: 0; font-size: 0.9rem; }
 .line-summary.ok { color: var(--ok); }
 .line-summary.ng { color: var(--error); }
-#line-table select { font-size: 0.85rem; padding: 1px 4px; }
+.line-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.line-actions button:disabled { cursor: default; opacity: 0.5; }
+.line-actions button:disabled:hover { border-color: var(--border); }
+table.lines td code mark { background: var(--mark); color: inherit; border-radius: 2px; }
+table.lines .line-empty {
+  display: inline-block;
+  width: 0;
+  height: 1.1em;
+  vertical-align: text-bottom;
+  box-shadow: 0 0 0 1px var(--accent);
+}
+table.lines .line-result { white-space: nowrap; }
+/* 期待の 2 つのボタンを、1 つのまとまりに見せる */
+.expect { display: inline-flex; white-space: nowrap; }
+.expect button { font-size: 0.8rem; padding: 1px 8px; color: var(--muted); }
+.expect button:first-child { border-radius: 6px 0 0 6px; }
+.expect button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
+.expect button[aria-pressed="true"] {
+  position: relative;
+  border-color: var(--accent);
+  background: var(--accent-weak);
+  color: var(--accent);
+  font-weight: 600;
+}
+/* 幅が狭い画面では、期待の 2 つのボタンを縦に並べ、結果の言葉も折り返して、表が横にはみ出しにくくする */
+@media (max-width: 560px) {
+  table.lines th, table.lines td { padding: 4px 6px; }
+  table.lines .line-result, #line-table td.verdict { white-space: normal; }
+  .expect { flex-direction: column; }
+  .expect button:first-child { border-radius: 6px 6px 0 0; }
+  .expect button:last-child { border-radius: 0 0 6px 6px; margin-left: 0; margin-top: -1px; }
+}
 #line-table tr.ok .verdict { color: var(--ok); font-weight: 600; }
 #line-table tr.ng .verdict { color: var(--error); font-weight: 600; }
+#line-table tr.ok { background: var(--ok-bg); }
 #line-table tr.ng { background: var(--error-bg); }
 #line-table .verdict { white-space: nowrap; }
 
