@@ -113,13 +113,14 @@
         </div>
         <h3>ひとことで</h3>
         <div id="summary" class="summary"></div>
+        <!-- フラグは正規表現全体に関わるので「ひとことで」の下に置く。閉じた「くわしく」の下に置くと、「くわしく」の中身に見える -->
+        <div id="flag-explain"></div>
         <!-- 「くわしく」と「ほかの言語で使うと」は、最初は閉じておく。開け閉めはブラウザに覚えておく（app.js の setupFolds） -->
         <details id="tree-box" class="fold">
           <summary>くわしく</summary>
           <p class="hint">項目にマウスを乗せると、上の正規表現の入力欄で、対応する部分に色が付きます。入力欄の中にカーソルを置くと、その位置の項目に色が付きます。</p>
           <div id="tree" class="tree"></div>
         </details>
-        <div id="flag-explain"></div>
         <details id="porta-box" class="fold" hidden>
           <summary>ほかの言語で使うと<span id="porta-count" class="fold-count"></span></summary>
           <p class="hint">この正規表現を、ほかの言語でそのまま使ったときの違いです。</p>
