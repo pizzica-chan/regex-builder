@@ -1476,7 +1476,7 @@
     });
   }
 
-  const LOOK_NOTE = '（確かめるだけで、一致した文字列には含めない）';
+  const LOOK_NOTE = '（確かめるだけで、この部分の文字は一致した部分に入らない）';
 
   function groupLabel(node) {
     switch (node.kind) {

@@ -76,10 +76,11 @@
         { label: 'または', insert: '|', desc: '左右のどちらかに一致します。( ) の中で使うと、その ( ) の中だけで「どちらか」になります。', ex: ['cat|dog', 'cat and dog'] },
         { label: '同じ文字列（番号）', except: 'go', insert: '\\1', select: [1, 2], desc: '1番のグループに一致した文字列と同じものに一致します（後方参照）。グループのパターンではなく、実際に一致した文字列を使います。数字の部分を、参照したいグループの番号に書き換えてください。', ex: ['\\b(\\w+)\\s+\\1\\b', 'this is is a test'] },
         { label: '同じ文字列（名前）', insert: '\\k<name>', select: [3, 7], desc: '名前付きグループに一致した文字列と同じものに一致します（後方参照）。name の部分を、参照したいグループの名前に書き換えてください。', ex: ['(?<q>["\'])(.*?)\\k<q>', 'say "hi" and \'yo"'], except: 'go ere bre', insertBy: { python: '(?P=name)' }, selectBy: { python: [4, 8] }, exBy: { python: ['(?P<q>["\'])(.*?)(?P=q)', 'say "hi" and \'yo"'] } },
-        { label: '後ろに続く', except: 'go ere bre', wrap: ['(?=', ')'], desc: 'すぐ後ろに、囲んだ内容が続く位置に一致します。続く部分は確かめるだけで、一致した文字列には含めません。', ex: ['\\d+(?=円)', '100円 200ドル'] },
-        { label: '後ろに続かない', except: 'go ere bre', wrap: ['(?!', ')'], desc: 'すぐ後ろに、囲んだ内容が続かない位置に一致します。確かめるだけで、一致した文字列には含めません。', ex: ['foo(?!bar)', 'foobar foobaz'] },
-        { label: '前にある', except: 'go ere bre', wrap: ['(?<=', ')'], desc: 'すぐ前に、囲んだ内容がある位置に一致します。確かめるだけで、一致した文字列には含めません。', ex: ['(?<=¥)\\d+', '¥500 と 300円'] },
-        { label: '前にない', except: 'go ere bre', wrap: ['(?<!', ')'], desc: 'すぐ前に、囲んだ内容がない位置に一致します。確かめるだけで、一致した文字列には含めません。', ex: ['(?<!¥)\\b\\d+', '¥500 と 300円'] },
+        // 先読み・後読みは、同じ内容を文字として書いたときと並べて、囲んだ部分が一致した部分に入らないことを見せる（vs）
+        { label: '後ろに続く', except: 'go ere bre', wrap: ['(?=', ')'], desc: 'すぐ後ろに、囲んだ内容が続く位置に一致します。囲んだ部分は確かめるのに使うだけで、一致した部分には入りません。下の例では、文字として書くと「円」まで一致し、囲むと数字だけが一致します。', vs: [['文字として書く', '\\d+円'], ['囲んで確かめる', '\\d+(?=円)'], '100円 200ドル'] },
+        { label: '後ろに続かない', except: 'go ere bre', wrap: ['(?!', ')'], desc: 'すぐ後ろに、囲んだ内容が続かない位置に一致します。囲んだ部分は確かめるのに使うだけで、一致した部分には入りません。下の例では、文字として書くと数字のあとの「ド」まで一致し、囲むと数字だけが一致します。', vs: [['文字として書く', '\\d+[^円\\d]'], ['囲んで確かめる', '\\d+(?![円\\d])'], '100円 200ドル'] },
+        { label: '前にある', except: 'go ere bre', wrap: ['(?<=', ')'], desc: 'すぐ前に、囲んだ内容がある位置に一致します。囲んだ部分は確かめるのに使うだけで、一致した部分には入りません。下の例では、文字として書くと「¥」から一致し、囲むと数字だけが一致します。', vs: [['文字として書く', '¥\\d+'], ['囲んで確かめる', '(?<=¥)\\d+'], '¥500と300円'] },
+        { label: '前にない', except: 'go ere bre', wrap: ['(?<!', ')'], desc: 'すぐ前に、囲んだ内容がない位置に一致します。囲んだ部分は確かめるのに使うだけで、一致した部分には入りません。下の例では、文字として書くと数字の前の「と」から一致し、囲むと数字だけが一致します。', vs: [['文字として書く', '[^¥\\d]\\d+'], ['囲んで確かめる', '(?<![¥\\d])\\d+'], '¥500と300円'] },
       ],
     },
   ];
@@ -104,18 +105,24 @@
     y: { label: '位置を固定して探す', desc: '前の一致の終わり（最初は文字列の先頭）の位置でだけ一致を調べ、その先は探しません。一致が途切れたところで止まるので、先頭から続く部分だけを取り出せます。「行ごとに判定する」の判定には使いません。', cmp: ['[A-Z]\\d', 'A1B2C3 D4', 'g', 'gy'] },
   };
 
-  // 「全体から探す」の説明。行をまたいで、一致した部分をすべて拾う例を見せる
+  // テストの仕方の説明。modes: [例のパターン, 例の文字列]。同じ例を「全体から探す」と「行ごとに判定する」の両方で調べた結果を並べ、違いを見せる。
+  // 「全体から探す」の例は、改行をまたぐ一致。サクラエディタと grep は 1 行ずつ探すので、改行をまたがない（説明もそう書く）
   const FIND_TIP = {
     label: '全体から探す',
-    desc: 'テスト文字列全体を 1 つの文字列として調べ、一致した部分を表に出します。改行をまたいで一致することもあります。グループに一致した部分も表で確かめられます。',
-    ex: ['\\d+', '10 個\n20 個と 30 個'],
+    desc: () => {
+      const oneLine = dialect === 'sakura' ? 'サクラエディタは 1 行ずつ探す' : Dialects.isPosix(dialect) ? 'grep は 1 行ずつ調べる' : '';
+      return oneLine
+        ? `テスト文字列から一致した部分を探し、表に出します。${oneLine}ので、改行をまたいで一致することはありません。グループに一致した部分も表で確かめられます。`
+        : 'テスト文字列全体を 1 つの文字列として調べ、一致した部分を表に出します。改行をまたいで一致することもあります。グループに一致した部分も表で確かめられます。';
+    },
+    modes: ['「[^」]*」', '「1行目\n2行目」と「3行目」'],
   };
 
-  // 「行ごとに判定する」の説明。lines: [例のパターン, 例の行]。行ごとに一致するかを並べて見せる
+  // 「行ごとに判定する」の例は、m フラグのない ^ と $。全体から探すと一致せず、行ごとなら一致する行がある
   const LINE_TIP = {
     label: '行ごとに判定する',
     desc: 'テスト文字列の各行を別々の文字列として調べ、一致するかを行ごとに表に出します。表では一致した部分に色を付け、行全体が一致したか一部だけが一致したかを示します。それぞれの行で「一致するはず」か「一致しないはず」を選ぶと、期待どおりかを判定します。行ごとに調べるので、m フラグがなくても ^ と $ は各行の先頭と末尾に一致します。g と y のフラグは使いません。',
-    lines: ['^\\d{3}-\\d{4}$', ['123-4567', '1234567', '〒123-4567']],
+    modes: ['^\\d{3}-\\d{4}$', '123-4567\n1234567\n〒123-4567'],
   };
 
   const PRESETS = [
@@ -190,6 +197,7 @@
     label: forDialect(item, 'label'),
     desc: forDialect(item, 'desc'),
     ex: forDialect(item, 'ex'),
+    vs: forDialect(item, 'vs'),
     insert: forDialect(item, 'insert'),
     wrap: forDialect(item, 'wrap'),
     select: forDialect(item, 'select'),
@@ -309,22 +317,36 @@
     let html = `<div class="tip-head"><strong>${esc(item.label)}</strong>${code ? `<code>${esc(code)}</code>` : ''}</div>`;
     html += `<p>${esc(typeof item.desc === 'function' ? item.desc() : item.desc)}</p>`;
     if (item.ex) html += exampleBlock('例', toPosix(item.ex[0]), item.ex[1], 'g', false);
+    // 2 つの書き方を同じ文字列で調べた結果を並べる。vs: [[見出し, パターン], [見出し, パターン], 例の文字列]
+    if (item.vs) {
+      const [[label1, raw1], [label2, raw2], text] = item.vs;
+      html += exampleBlock(label1, toPosix(raw1), text, 'g', false);
+      html += `<div class="tip-gap"></div>` + exampleBlock(label2, toPosix(raw2), text, 'g', false);
+    }
     if (item.cmp) {
       const [raw, text, off, on] = item.cmp;
       const pattern = toPosix(raw);
       html += exampleBlock('付けない', pattern, text, off, true);
       html += `<div class="tip-gap"></div>` + exampleBlock('付ける', pattern, text, on, true);
     }
-    if (item.lines) {
-      const [raw, lines] = item.lines;
+    // 同じ例を、テストの仕方の 2 通りで調べた結果を並べる
+    if (item.modes) {
+      const [raw, text] = item.modes;
       const pattern = toPosix(raw);
-      html += `<div class="tip-ex"><span class="tip-ex-label">例</span><code>${patternLabel(pattern, '')}</code></div>`;
-      html += '<div class="tip-sample tip-lines">' + lines.map((line) => {
-        const matches = exampleMatches(pattern, line, '');
-        return `<div><span>${exampleHtml(line, matches)}</span><span class="tip-count">${matches.length ? '一致する' : '一致しない'}</span></div>`;
-      }).join('') + '</div>';
+      html += exampleBlock('全体から探す', pattern, text, 'g', true);
+      html += `<div class="tip-gap"></div>` + linesBlock('行ごとに判定する', pattern, text.split('\n'));
     }
     return html;
+  }
+
+  // 各行を別々の文字列として調べ、行ごとに一致するかを並べる
+  function linesBlock(label, pattern, lines) {
+    const results = lines.map((line) => exampleMatches(pattern, line, ''));
+    const hits = results.filter((m) => m.length).length;
+    return `<div class="tip-ex"><span class="tip-ex-label">${label}</span><code>${patternLabel(pattern, '')}</code>` +
+      `<span class="tip-count">${hits}/${lines.length}行が一致</span></div>` +
+      '<div class="tip-sample tip-lines">' + lines.map((line, k) => `<div><span>${exampleHtml(line, results[k])}</span>` +
+        `<span class="tip-count">${results[k].length ? '一致する' : '一致しない'}</span></div>`).join('') + '</div>';
   }
 
   // target の下に説明を出す。owner は読み上げ用に説明を結び付ける要素
@@ -576,7 +598,10 @@
 
   function renderPortability(src, flags) {
     const el = $('portability');
+    const box = $('porta-box');
     el.innerHTML = '';
+    $('porta-count').textContent = '';
+    box.hidden = true;
     if (!src) return;
     let list;
     try {
@@ -584,12 +609,31 @@
     } catch (_) {
       return; // 今の言語で書き方に誤りがあるときは出さない
     }
-    el.innerHTML = '<h3>ほかの言語で使うと</h3>' +
-      '<p class="hint">この正規表現を、ほかの言語でそのまま使ったときの違いです。</p><ul class="porta">' +
+    box.hidden = false;
+    // 閉じていても結果の見当が付くよう、見出しに判定ごとの言語の数を出す（「同じ意味 3・意味が変わる 5」）
+    const counts = Object.keys(PORTA_LABEL).map((s) => [s, list.filter((r) => r.status === s).length]).filter(([, n]) => n);
+    $('porta-count').textContent = `（${counts.map(([s, n]) => `${PORTA_LABEL[s]} ${n}`).join('・')}）`;
+    // 違いが 2 つ以上あるときは、1 つずつの箇条書きにする
+    const why = (reasons) => (reasons.length > 1
+      ? `<ul class="porta-why">${reasons.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`
+      : reasons.length ? `<span class="porta-why">${esc(reasons[0])}</span>` : '');
+    el.innerHTML = '<ul class="porta">' +
       list.map((r) => `<li class="porta-${r.status}"><span class="porta-name">${esc(Dialects.get(r.dialect).name)}</span>` +
-        `<span class="porta-status">${PORTA_LABEL[r.status]}</span>` +
-        `${r.reasons.length ? `<span class="porta-why">${r.reasons.map(esc).join('。')}</span>` : ''}</li>`).join('') +
+        `<span class="porta-status">${PORTA_LABEL[r.status]}</span>${why(r.reasons)}</li>`).join('') +
       '</ul>';
+  }
+
+  // 「意味」の欄の「くわしく」「ほかの言語で使うと」と、「テスト」の欄のコード例の開け閉め。最初は閉じておき、開け閉めをブラウザに覚えておく
+  function setupFolds() {
+    for (const [id, key] of [['tree-box', 'regex-builder:tree-open'], ['porta-box', 'regex-builder:porta-open'], ['sample', SAMPLE_OPEN_KEY]]) {
+      const box = $(id);
+      let saved = null;
+      try { saved = localStorage.getItem(key); } catch (_) { /* 保存できない環境では閉じた状態で始める */ }
+      box.open = saved === '1';
+      box.addEventListener('toggle', () => {
+        try { localStorage.setItem(key, box.open ? '1' : '0'); } catch (_) { /* 保存できなくても開け閉めは続ける */ }
+      });
+    }
   }
 
   // ---------- コード例 ----------
@@ -604,7 +648,10 @@
     const d = Dialects.get(dialect);
     const posix = Dialects.isPosix(dialect);
     const sakura = dialect === 'sakura';
-    $('sample-title').textContent = `${sakura ? '検索の手順' : posix ? 'コマンドの例' : 'コード例'}（${d.name}）`;
+    const kind = sakura ? '検索の手順' : posix ? 'コマンドの例' : 'コード例';
+    $('sample-title').textContent = `${kind}（${d.name}）`;
+    // 正規表現の欄の「コードでコピー」と取り違えないよう、ボタンの名前を見出しに合わせる（「コード例をコピー」など）
+    $('sample-copy').textContent = `${kind}をコピー`;
     sampleCode = '';
     let groups = 0;
     let valid = !!src;
@@ -656,14 +703,8 @@
     $('sample-hint').textContent = hint + (sakura ? '' : textNote);
   }
 
+  // コード例の開け閉めは setupFolds で扱う
   function setupSample() {
-    const box = $('sample');
-    let saved = null;
-    try { saved = localStorage.getItem(SAMPLE_OPEN_KEY); } catch (_) { /* 保存できない環境では開いた状態で始める */ }
-    box.open = saved !== '0';
-    box.addEventListener('toggle', () => {
-      try { localStorage.setItem(SAMPLE_OPEN_KEY, box.open ? '1' : '0'); } catch (_) { /* 保存できなくても開け閉めは続ける */ }
-    });
     $('sample-copy').addEventListener('click', () => {
       if (sampleCode) copy(sampleCode, `${$('sample-title').textContent}をコピーしました`);
     });
@@ -1407,7 +1448,11 @@
     const engine = /[A-Za-z0-9)]$/.test(d.engine) ? `${d.engine} ` : d.engine;
     // テストの欄で JavaScript に置き換えて動かすことは書かない。結果がずれる場面だけ、テストの欄に注意を出す
     $('dialect-engine').textContent = `${engine}の書き方と意味に合わせています。${d.note || ''}`;
-    $('copy-literal').title = isJs() ? '/…/flags の形でコピー' : `${Dialects.subject(dialect)}のコードの形でコピー`;
+    // コードでコピーするときの形を、説明に例として出す（Python なら re.compile(r'…')）。
+    // サクラエディタは、検索の「条件」に入れる正規表現そのもので、i フラグだけを (?i) として先頭に書く
+    $('copy-literal').title = isJs() ? '/…/flags の形でコピー'
+      : dialect === 'sakura' ? '検索の「条件」に入れる形でコピー（i フラグは (?i) として先頭に書く）'
+        : `${Dialects.subject(dialect)}のコードの形（${Dialects.codeSnippet('…', '', dialect)}）でコピー`;
     buildPalette();
     buildPresets();
     if (save) {
@@ -1445,6 +1490,12 @@
       setFlags(p.flags);
       update();
       toast(`例「${p.name}」を読み込みました`, () => restore(before));
+    });
+    // 入力欄の正規表現を、言語のコードの形にせず、書いたままコピーする（書き方に誤りがあってもコピーする）
+    $('copy-pattern').addEventListener('click', () => {
+      const src = patternEl.value;
+      if (!src) { toast('正規表現がありません'); return; }
+      copy(src, `正規表現をコピーしました: ${src}`);
     });
     $('copy-literal').addEventListener('click', () => {
       if (isJs()) {
@@ -1508,6 +1559,7 @@
   setupMatchTable();
   setupTools();
   setupSample();
+  setupFolds();
   // 開いているタブのアドレス欄に共有 URL を貼ったときは、# のあとだけが変わり、ページは読み込み直されないので、ここで読み込む。
   // saveToHash の history.replaceState では、このイベントは起きない
   window.addEventListener('hashchange', () => {

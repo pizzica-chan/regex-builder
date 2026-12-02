@@ -325,10 +325,18 @@ button:hover { border-color: var(--accent); }
   .pattern-dock .panel { padding: 12px; }
   .pattern-tools { gap: 8px; margin-top: 8px; }
   .flags { gap: 4px 12px; }
-  .tool-buttons { flex: 1; flex-wrap: nowrap; gap: 4px; }
+  /* ボタンの行は、フラグの横に 23rem（ボタン 4 つと、例の一覧の最小の幅）が空いていればそこに置き、空いていなければ次の行に回す。
+     縮めるのは例の一覧だけにする（ボタンが縮むと、名前が 1 文字ずつ折り返す）。
+     最小の幅を、例の一覧の幅ではなく 23rem か行の幅にするので、ページが横にはみ出さない */
+  .tool-buttons { flex: 1 1 0; flex-wrap: nowrap; gap: 4px; min-width: min(100%, 23rem); }
   .tool-buttons select { flex: 1; min-width: 0; }
+  .tool-buttons button { flex-shrink: 0; }
   .tool-buttons button, .tool-buttons select { padding: 4px 8px; }
   .site-header .lead { font-size: 0.9rem; }
+}
+/* とても狭い画面では、ボタンの名前を短くして（「コードでコピー」を「コード」、「共有 URL」を「共有」）、例の一覧を選べる幅を残す */
+@media (max-width: 480px) {
+  .tool-buttons .wide-only { display: none; }
 }
 
 /* 配置のメニュー */
@@ -457,6 +465,8 @@ button:hover { border-color: var(--accent); }
   border-radius: 5px;
   cursor: default;
 }
+/* 説明の側は、長い文字の並びがあっても縮んで折り返す（縮まないと、右の .src を押し出して、狭い画面でページが横にはみ出す） */
+.tree .row > span { min-width: 0; overflow-wrap: anywhere; }
 .tree .row:hover, .tree .row:focus { background: var(--accent-weak); outline: none; }
 /* 入力欄のカーソルの位置にある部品 */
 .tree .row.current { background: var(--accent-weak); box-shadow: inset 3px 0 0 var(--accent); }
@@ -703,9 +713,14 @@ table.lines .line-result { white-space: nowrap; }
 }
 .notes[hidden] { display: none; }
 
+/* 「意味」の欄の、開け閉めできる「くわしく」と「ほかの言語で使うと」。見出しは h3 と同じ大きさにする */
+.fold[hidden] { display: none; }
+.fold > summary { margin: 16px 0 6px; font-size: 0.95rem; font-weight: 600; cursor: pointer; }
+.fold-count { margin-left: 6px; font-size: 0.8rem; font-weight: normal; color: var(--muted); }
+
 /* ほかの言語で使うと */
 .porta { list-style: none; margin: 0; padding: 0; font-size: 0.9rem; }
-.porta li {
+.porta > li {
   display: grid;
   grid-template-columns: 9em 7em minmax(0, 1fr);
   gap: 4px 8px;
@@ -720,8 +735,11 @@ table.lines .line-result { white-space: nowrap; }
 .porta-error .porta-status { color: var(--error); }
 .porta-unsupported .porta-status { color: var(--muted); }
 .porta-why { color: var(--muted); font-size: 0.85rem; }
+/* 違いが 2 つ以上あるときの箇条書き */
+ul.porta-why { margin: 0; padding-left: 1.2em; }
+ul.porta-why li + li { margin-top: 2px; }
 @media (max-width: 560px) {
-  .porta li { grid-template-columns: 1fr auto; }
+  .porta > li { grid-template-columns: 1fr auto; }
   .porta-why { grid-column: 1 / -1; }
 }
 
