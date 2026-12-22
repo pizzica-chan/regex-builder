@@ -1,6 +1,6 @@
 // 各言語の処理系の結果を記録した事例（engine-cases.json）で、「テスト」の欄の一致と、書き方の誤りの判定が変わっていないかを確かめる。
 // 処理系がなくても動く。人が書いた事例では気づきにくい書き方の組み合わせ（\Qab\E*、a(?#…)*、[[:]、{name} など）を集めている。
-// 記録した結果は、Python 3.13、Java 21、PHP 8.3（PCRE2 10.42）、Go 1.27、GNU grep 3.11（glibc 2.39、ja_JP.UTF-8）で動かしたもの。
+// 記録した結果は、Python 3.13、Java 21、PHP 8.3（PCRE2 10.42）、Go 1.27、.NET 8、GNU grep 3.11（glibc 2.39、ja_JP.UTF-8）で動かしたもの。
 // want は言語ごとの一致の位置（コードポイント単位の「始まり-終わり」を空白で区切ったもの）。'E' は書き方の誤り
 // 使い方: node tools/test/engine-cases.js
 const fs = require('fs');

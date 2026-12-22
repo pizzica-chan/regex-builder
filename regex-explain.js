@@ -496,7 +496,7 @@
       if (atom.type === 'anchor' && !isJs && !can('anchorQuant')) err(`${dsub}では、位置を表す部品（^ や \\b など）は繰り返せません`, qStart);
       let lazy = false;
       let possessive = false;
-      // PHP と C# は、a*(?#…)? の ? を、最短一致の ? として読む（Java の a*\Q\E? も同じ。PHP と Java は実際の結果。C# は確かめていない）
+      // PHP と C# は、a*(?#…)? の ? を、最短一致の ? として読む（Java の a*\Q\E? も同じ。実際の結果）
       if (['php', 'cs', 'java'].includes(dialect) && /[?+]/.test(src[i + ignoredLength(i)] || '')) skipIgnored();
       if (src[i] === '?') { lazy = true; i++; }
       else if (src[i] === '+' && !isJs) {
@@ -562,6 +562,10 @@
     function readGroupName(re, what) {
       const m = re.exec(src.slice(i));
       if (!m) {
+        if (dialect === 'cs' && what === 'グループ名') {
+          if (/^(?:<[1-9]\d*>|'[1-9]\d*')/.test(src.slice(i))) err('このツールは、(?<1>…) のように番号を付けるグループには対応していません');
+          if (/^(?:<[^<>'()\s-]*-[^<>'()\s-]+>|'[^<>'()\s-]*-[^<>'()\s-]+')/.test(src.slice(i))) err('このツールは、(?<a-b>…) のようなバランスグループには対応していません');
+        }
         // 名前の区切りはあるのに読めないときは、名前に使えない文字がある
         if (/^[<'{]?[^<>'{}()\s]+[>'})]/.test(src.slice(i))) err(`${dsub}では、グループ名に使えるのは${NAME_DESC}`);
         err(`${what}の書き方が正しくありません`);
@@ -666,6 +670,20 @@
           // (?^i) は、フラグをすべて外してから i を付ける（PHP とサクラエディタ）
           const caret = (dialect === 'php' || dialect === 'sakura') && /^\?\^([a-zA-Z]*)([:)])/.exec(rest);
           if (caret) m = [caret[0], caret[1], [...'ims'].filter((f) => !caret[1].includes(f)).join(''), caret[2]];
+          // C# は、(?+i-s) のように + も書け、- と + を何度でも書ける。+ はフラグを付ける指定に戻す（実際の結果）
+          const signs = dialect === 'cs' && /^\?([a-zA-Z+-]+)([:)])/.exec(rest);
+          if (signs && !m) {
+            const on = new Set();
+            const off = new Set();
+            let to = on;
+            for (const f of signs[1]) {
+              if (f === '+' || f === '-') { to = f === '+' ? on : off; continue; }
+              on.delete(f);
+              off.delete(f);
+              to.add(f);
+            }
+            m = [signs[0], [...on].join(''), [...off].join(''), signs[2]];
+          }
           if (!m) err('「(?」のあとの書き方が正しくありません');
           // Go と Python は、(?-) や (?i-:…) のように - のあとにフラグがないものを誤りにする。
           // Python、C#、サクラエディタは、フラグのない (?) も誤りにする（実際の結果）
@@ -809,6 +827,20 @@
         namedRefs.push(ref);
         return ref;
       }
+      // C# は、\<name> と \'name' も \k<name> と同じに読む。閉じていなければ、< と ' は文字になる（実際の結果）
+      if (dialect === 'cs' && (km = /^(?:<(\d+)>|'(\d+)')/.exec(src.slice(i)))) {
+        i += km[0].length;
+        const digits = km[1] || km[2];
+        const ref = { type: 'backref', index: Number(digits), raw: digits, start, end: i };
+        numRefs.push(ref);
+        return ref;
+      }
+      if (dialect === 'cs' && (km = nameRe('<', '>').exec(src.slice(i)) || nameRe("'", "'").exec(src.slice(i)))) {
+        i += km[0].length;
+        const ref = { type: 'backref', name: km[1], start, end: i };
+        namedRefs.push(ref);
+        return ref;
+      }
       // \g{1}、\g{-1}（相対）、\g{name}（PHP、サクラエディタ）と \g1（PHP）
       if (c === 'g' && can('gref')) {
         const tail = src.slice(i);
@@ -947,7 +979,8 @@
         // Go は 0 で始まらない 1 桁（[\1]）を、Python は \377 を超える値を誤りにする（実際の結果）
         if (dialect === 'go' && c !== '0' && m[0].length < 2) err('Go では、文字クラスの中に \\1 のような書き方は使えません。\\x01 のように書きます', start);
         if (dialect === 'python' && parseInt(m[0], 8) > 0o377) err('Python では、8進数の文字コードは \\377 までです', start);
-        return charAt(parseInt(m[0], 8), m[0].length);
+        const cp = parseInt(m[0], 8);
+        return charAt(dialect === 'cs' ? cp & 0xff : cp, m[0].length);
       }
       if (c === 'x') {
         if (rest[1] === '{') {
@@ -973,6 +1006,7 @@
         err('\\x のあとに16進数の数字が要ります', start);
       }
       if (c === 'u' && (m = /^u([0-9a-fA-F]{4})/.exec(rest)) && can('uHex4')) return charAt(parseInt(m[1], 16), m[0].length);
+      if (c === 'u' && can('uHex4')) err('\\u のあとには、16進数の数字が 4 桁要ります', start);
       if (c === 'u' && dialect !== 'sakura') err(`${dsub}では \\u0041 のような書き方は使えません${can('xBrace') ? '。\\x{41} と書きます' : ''}`, start);
       if (c === 'U' && dialect === 'python') {
         if (!(m = /^U([0-9a-fA-F]{8})/.exec(rest))) err('Python の \\U のあとには、16進数の数字が 8 桁要ります', start);
@@ -985,6 +1019,7 @@
         // PHP とサクラエディタは、英字のほかに ASCII の記号も受け付ける（\c? は DEL）
         // C# は英字と @ [ \ ] ^ _ を受け付ける（\c@ は NUL）
         const ctrlRe = ['php', 'sakura'].includes(dialect) ? /^c([\x20-\x7e])/ : dialect === 'cs' ? /^c([@-_a-z])/ : /^c([A-Za-z])/;
+        if (can('ctrlLetter') && !ctrlRe.test(rest)) err(`${dsub}では、\\c のあとに英字${dialect === 'cs' ? 'か @ [ \\ ] ^ _ ' : 'か記号'}が要ります（例: \\cA）`, start);
         if (!can('ctrlLetter') || !(m = ctrlRe.exec(rest))) err(`${dsub}では \\cA のような書き方は使えません`, start);
         // サクラエディタは、文字コードの下位 5 ビットと最上位のビットを使う（\c1 は U+0011。\c? は DEL。実際の結果）
         if (dialect === 'sakura') return charAt(m[1] === '?' ? 0x7f : m[1].charCodeAt(0) & 0x9f, m[0].length);
@@ -1078,6 +1113,8 @@
           return { type: 'class', negate, items, subtract: sub, start, end: i };
         }
         let a = parseClassAtom();
+        // C# は、\- を範囲の始めにしない。[\--~] は「-」と「~」だけに一致する（実際の結果）
+        if (dialect === 'cs' && src.slice(a.start, a.end) === '\\-') { items.push(a); continue; }
         // Java は、[\v-~] のように範囲の始めに書いた \v を、垂直タブ（U+000B）として読む（実際の結果）
         if (dialect === 'java' && a.kind === 'vspace' && src[i] === '-' && i + 1 < src.length && src[i + 1] !== ']') a = { type: 'char', value: '\v', start: a.start, end: a.end };
         skipE();
@@ -1172,6 +1209,27 @@
 
     // 後読みの中身の長さを確かめる
     const rule = isJs ? 'any' : D.lookbehind(dialect);
+    // Python と PHP は、参照先のグループの長さが決まっていれば、後読みの中に後方参照を書ける。
+    // ただし Python はその後読みの中にあるグループへの参照を誤りにする（実際の結果）
+    if (dialect === 'python' || dialect === 'php') {
+      const refs = [...numRefs, ...namedRefs];
+      // 参照先のグループの長さが決まっていれば、ref.fixedWidth に入れる。グループの中の参照は、先に決める（参照が輪になるときは決まらない）
+      const setWidth = (ref, seen) => {
+        const g = groups.find((x) => x.index === ref.index);
+        if (!g || seen.includes(g)) return;
+        refs.filter((x) => x.start >= g.start && x.end <= g.end).forEach((x) => setWidth(x, [...seen, g]));
+        const w = widthOf(g.body);
+        if (w[0] === w[1]) ref.fixedWidth = w;
+      };
+      for (const ref of refs) {
+        const lb = lookbehinds.filter((x) => x.start < ref.start && ref.end <= x.end).sort((x, y) => x.start - y.start)[0]; // いちばん外側
+        if (!lb) continue;
+        setWidth(ref, []);
+        if (!ref.fixedWidth || groups.find((x) => x.index === ref.index).end <= lb.start) continue;
+        if (dialect === 'python') err('Python では、後読みの中にあるグループを、同じ後読みの中から参照できません', ref.start);
+        err('このツールは、後読みの中や、後読みよりあとにあるグループを、後読みの中から参照する書き方には対応していません', ref.start);
+      }
+    }
     for (const lb of lookbehinds) checkLookbehind(lb, rule, dsub, err, dialect);
     if (dialect === 'sakura') for (const lb of lookbehinds) checkSakuraLookbehind(lb, err);
 
@@ -1266,7 +1324,7 @@
       case 'literal': return [[...n.value].length, [...n.value].length];
       case 'linebreak': return [1, 2];
       case 'anchor': case 'comment': case 'flags': return [0, 0];
-      case 'backref': return [0, Infinity];
+      case 'backref': return n.fixedWidth || [0, Infinity];
       case 'seq': return n.items.map(widthOf).reduce(([a, b], [c, d]) => [a + c, b + d], [0, 0]);
       case 'alt': {
         const ws = n.alts.map(widthOf);
@@ -1276,7 +1334,7 @@
         return /look/.test(n.kind) ? [0, 0] : widthOf(n.body);
       case 'quant': {
         const [a, b] = widthOf(n.target);
-        return [a * n.min, n.max === 0 ? 0 : b * n.max];
+        return [a * n.min, n.max === 0 || b === 0 ? 0 : b * n.max]; // 長さ 0 の部品は、上限なしに繰り返しても長さ 0
       }
       default: return [0, Infinity];
     }

@@ -342,6 +342,14 @@
 
   // 一致しなかったグループを参照するおそれがあるか。参照がグループの終わりより前にある（\1(a) や (a\1)）ときも、
   // 参照する時点ではグループに何も入っていない
+  // ref より先にグループ g を調べ終わっているか（値が入り得るか）は、両方を囲むいちばん内側の先読み・後読みの向きで決まる。
+  // looks は、ref を囲む先読み・後読みを外側から並べた [始まり, 終わり, 後読みか]。後読みなら true を返す
+  function sharedBehind(g, looks) {
+    const look = [...looks].reverse().find(([s, e]) => g.start >= s && g.end <= e);
+    return !!look && look[2];
+  }
+  const addLook = (looks, n) => (/look/.test(n.kind) ? [...looks, [n.start, n.end, /lookbehind/.test(n.kind)]] : looks);
+
   function mayBeUnset(ref, info) {
     const g = info.get(ref.index);
     return !g || g.optional || ref.start < g.end;
@@ -783,9 +791,8 @@
             const inside = g.start < n.start && n.start < g.end;
             // 後読みの中は右から左へ照らし合わせる（C# も JavaScript も同じ）。同じ後読みの中で参照より左にあるグループは、
             // 参照のあとに調べるので、参照する時点では値が入っていない。右にあるグループは、先に調べるので値が入っている（実際の結果）
-            const lb = ctx.behindRange;
-            const inLb = lb && g.start >= lb[0] && g.end <= lb[1];
-            const before = inLb ? g.end <= n.start : n.start < g.start;
+            // 後読みが入れ子のときは、両方を囲むいちばん内側のもので決まる
+            const before = sharedBehind(g, ctx.looks || []) ? g.end <= n.start : n.start < g.start;
             const repeated = repeats.some((q) => q.start <= Math.min(g.start, n.start) && q.end >= Math.max(g.end, n.end));
             if ((dialect === 'sakura' && inside) || ((inside || before) && !repeated)) return '(?!)';
           }
@@ -801,8 +808,7 @@
         case 'group': {
           let c = n.kind === 'modifier' ? withFlags(ctx, n.modOn, n.modOff) : ctx;
           // 後読みの中は、JavaScript が右から左へ照らし合わせる。先読みの中では、また左から右へ照らし合わせる
-          if (/lookbehind/.test(n.kind)) c = { ...c, behind: true, behindRange: [n.start, n.end] };
-          else if (/lookahead/.test(n.kind)) c = { ...c, behind: false, behindRange: null };
+          if (/look/.test(n.kind)) c = { ...c, behind: /lookbehind/.test(n.kind), looks: addLook(c.looks || [], n) };
           const body = emit(n.body, c);
           switch (n.kind) {
             case 'capture': case 'named': return `(${body})`;
@@ -1044,8 +1050,7 @@
           {
             let c = n.kind === 'modifier' ? withMod(ctx, n.modOn, n.modOff) : ctx;
             // 後読みの中は右から左へ照らし合わせる（emit の backref と同じ）
-            if (/lookbehind/.test(n.kind)) c = { ...c, lb: [n.start, n.end] };
-            else if (/lookahead/.test(n.kind)) c = { ...c, lb: null };
+            if (/look/.test(n.kind)) c = { ...c, looks: addLook(c.looks || [], n) };
             walk(n.body, c);
           }
           break;
@@ -1100,7 +1105,7 @@
           if (ctx.i) f.caseRef = true; // 大文字と小文字を区別しない後方参照
           const g = groups.get(n.index);
           // 同じ後読みの中で参照より左にあるグループは、参照する時点では値が入っていない（(?<=(a)\1)b）
-          if (g && ctx.lb && g.start >= ctx.lb[0] && g.end <= ctx.lb[1] && g.end <= n.start) f.backref = true;
+          if (g && sharedBehind(g, ctx.looks || []) && g.end <= n.start) f.backref = true;
           if (g && g.start < n.start && n.start < g.end) f.selfRef = true;
           break;
         }
@@ -1153,7 +1158,7 @@
   }
 
   // 位置などの情報を除いた構文木。2 つの言語で同じ読み方をしたかを比べるのに使う
-  const IGNORE_KEYS = ['start', 'end', 'qStart', 'parts', 'raw', 'index', 'missing', 'quoted', 'skipped', 'empty', 'stray', 'quantAfter'];
+  const IGNORE_KEYS = ['fixedWidth', 'start', 'end', 'qStart', 'parts', 'raw', 'index', 'missing', 'quoted', 'skipped', 'empty', 'stray', 'quantAfter'];
   const CHILD_KEYS = ['items', 'alts', 'body', 'target'];
   // JavaScript の \p{…} には js（テストの欄で動かす形）がないので、名前のまま補って比べる。
   // (?:…) は、JavaScript では noncapture、ほかの言語ではフラグのない modifier として読む（regex-explain.js の parseGroup）ので、そろえて比べる
