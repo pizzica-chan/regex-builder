@@ -39,6 +39,8 @@ const CASES = [
   { p: String.raw`\b`, f: 'g', s: 'ab cd' },
   { p: 'a|', f: 'g', s: 'bab' },
   { p: 'x*', f: '', s: 'axx' },
+  // 見えない文字の入った正規表現（Go は、ソースの途中の U+FEFF を誤りにする）
+  { p: '\ufeffa', f: 'g', s: '\ufeffa a' },
 ];
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sample-programs-'));

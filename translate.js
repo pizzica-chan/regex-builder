@@ -110,6 +110,43 @@
     return posixUpperCache.get(c);
   }
 
+  // 文字クラスを、大文字と小文字を区別しないときの範囲に広げた結果の控え。約 3000 文字を 1 つずつ調べるので、
+  // 同じ文字クラスを何度も書いた正規表現や、1 文字入力するたびの計算で、画面が重くならないようにする
+  function memo(fn) {
+    const cache = new Map();
+    return (key) => {
+      if (!cache.has(key)) {
+        if (cache.size >= 500) cache.clear();
+        cache.set(key, fn(key));
+      }
+      return cache.get(key);
+    };
+  }
+
+  // POSIX（GNU grep）は、文字の集まりの中のどれかと「1 文字の大文字にして同じ」文字にも一致させる（[[:upper:]] は a にも一致する）
+  const posixClose = memo((cls) => {
+    const inCls = new RegExp(`^${cls}$`, 'v');
+    const add = casedChars().filter((c) => !inCls.test(c) && caseVariants(c, 'posix').some((v) => inCls.test(v)));
+    return add.length ? `[${cls}${rangesOf(add)}]` : cls;
+  });
+
+  // JavaScript の i フラグを付けたときと同じ文字に一致するように、足す文字と除く文字を書き足す（foldSets の言語）
+  const foldLikeJs = memo((cls) => {
+    const plainRe = new RegExp(`^${cls}$`, 'v');
+    const foldRe = new RegExp(`^${cls}$`, 'iv');
+    const add = [];
+    const remove = [];
+    for (const c of casedChars()) {
+      const a = plainRe.test(c);
+      const b = foldRe.test(c);
+      if (b && !a) add.push(c);
+      else if (a && !b) remove.push(c);
+    }
+    let out = add.length ? `[${cls}${rangesOf(add)}]` : cls;
+    if (remove.length) out = `[${out}--[${rangesOf(remove)}]]`;
+    return out;
+  });
+
   // 大文字と小文字で組になる文字の一覧。toLowerCase と toUpperCase だけでは、k に対するケルビン記号（U+212A）や
   // s に対する ſ（U+017F）のような組が見つからないので、使うときに一度だけ全部の文字から作る。
   // 大文字にすると 2 文字以上になる文字（ΐ と ΐ は、どちらも Ϊ́ になる）は、大文字の形（+ を付けた鍵）でも組にする
@@ -653,28 +690,9 @@
     // JavaScript の i フラグを付けたときと同じ文字に一致するように、足す文字と除く文字を書き足す。
     // C# は、1 文字ずつ小文字にして比べる（caseVariants）ので、JavaScript の i フラグの広がり方にはしない（[^s] は ſ に一致する）
     const foldSets = ['go', 'sakura'].includes(dialect);
-    // POSIX（GNU grep）は、文字の集まりの中のどれかと「1 文字の大文字にして同じ」文字にも一致させる（[[:upper:]] は a にも一致する）
-    function posixClose(cls) {
-      const inCls = new RegExp(`^${cls}$`, 'v');
-      const add = casedChars().filter((c) => !inCls.test(c) && caseVariants(c, 'posix').some((v) => inCls.test(v)));
-      return add.length ? `[${cls}${rangesOf(add)}]` : cls;
-    }
     function foldIf(cls, ctx) {
       if (posix) return ctx.i && !useJsI && !cls.startsWith('[^') ? posixClose(cls) : cls;
-      if (!ctx.i || useJsI || !foldSets) return cls;
-      const plainRe = new RegExp(`^${cls}$`, 'v');
-      const foldRe = new RegExp(`^${cls}$`, 'iv');
-      const add = [];
-      const remove = [];
-      for (const c of casedChars()) {
-        const a = plainRe.test(c);
-        const b = foldRe.test(c);
-        if (b && !a) add.push(c);
-        else if (a && !b) remove.push(c);
-      }
-      let out = add.length ? `[${cls}${rangesOf(add)}]` : cls;
-      if (remove.length) out = `[${out}--[${rangesOf(remove)}]]`;
-      return out;
+      return !ctx.i || useJsI || !foldSets ? cls : foldLikeJs(cls);
     }
 
     function classOut(n, ctx) {

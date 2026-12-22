@@ -71,6 +71,7 @@
 - `[a-d[m-p]]` は和、`[a-z&&[^bc]]` は共通部分（差）です。ほかの言語では、`[` と `&` は文字として読まれます
 - 文字クラスの中の `\v` は縦方向の空白ですが、`[\v-~]` のように範囲の始めに書くと、垂直タブ（U+000B）の 1 文字として読まれます（実際の結果）
 - `\p{Lu}`、`\p{LC}`、`\p{IsHiragana}`、`\p{script=Hiragana}`（`\p{script=Hira}` のような 4 文字の略称も使える）、`\p{InGreek}`（ブロック）、`\p{IsAlphabetic}`（二値の性質）、`\p{IsTitlecase}` などが使えます。`\pL` のように `{}` を省くこともできます
+- `\p{IsHex_Digit}` は、Unicode の Hex_Digit の文字のほか、`٠` や `०` のような、0〜9 以外の数字（`\p{Nd}` の全部）にも一致します（実際の結果）
 - ブロックの名前は、`\p{InGreekandCoptic}` や `\p{InCJK_Symbols_and_Punctuation}` のように、空白を詰めた形か `_` でつないだ形で書きます。大文字と小文字は区別しません（実際の結果）
 - `\p{Lower}`、`\p{Upper}`、`\p{Alpha}`、`\p{Digit}`、`\p{Alnum}`、`\p{Punct}`、`\p{Graph}`、`\p{Print}`、`\p{Blank}`、`\p{Cntrl}`、`\p{XDigit}`、`\p{Space}`、`\p{ASCII}` は、ASCII の文字だけに一致します。`\p{Lower}` は é に一致しません（実際の結果）
 - 大文字と小文字を区別しないとき、`\p{Lu}`、`\p{Ll}`、`\p{Lt}` は、大文字・小文字・タイトルケースの文字のどれにも一致します。ĸ のように大文字のない小文字にも一致します。`\p{IsUppercase}` などは、さらに Ⓐ のような文字にも一致します。`\p{Lower}` と `\p{Upper}` は、英字の大文字と小文字に一致します（どれも実際の結果）

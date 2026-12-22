@@ -328,6 +328,8 @@
       if ((m = /^Is(\w+)$/.exec(name))) {
         if (CATEGORY_LIST.includes(m[1])) return prop(m[1]);
         if (SCRIPT_NAMES.includes(m[1])) return script(m[1]);
+        // Java の \p{IsHex_Digit} は、0〜9 以外の数字（\p{Nd} の全部）にも一致する（実際の結果）
+        if (m[1] === 'Hex_Digit') return range('Hex_Digit か Nd', '\\p{Nd}\\p{Hex_Digit}');
         if (BINARY.includes(m[1])) return prop(m[1]);
         if (JAVA_IS[m[1]]) return prop(JAVA_IS[m[1]]);
         // \p{IsTitlecase} は Lt と同じ文字に一致するが、大文字と小文字を区別しないときの広がり方が \p{Lt} と違う（translate.js）
@@ -422,6 +424,8 @@
             if (src.startsWith('\\E', k)) { quoted = false; body += '\\E'; k += 2; } else { body += src[k] === '/' ? '\\E\\/\\Q' : src[k]; k++; }
           } else if (src.startsWith('\\Q', k)) {
             quoted = true; body += '\\Q'; k += 2;
+          } else if (src.startsWith('\\c/', k)) {
+            body += '\\x{6f}'; k += 3; // \c/（o と同じ）の / を \/ にすると \c\ と / に読まれるので、文字コードで書く
           } else if (src[k] === '\\' && k + 1 < src.length) {
             body += src.slice(k, k + 2); k += 2;
           } else {
@@ -441,7 +445,8 @@
       case 'go': {
         const inline = `${f('i') ? 'i' : ''}${f('m') ? 'm' : ''}${f('s') ? 's' : ''}`;
         const body = (inline ? `(?${inline})` : '') + src;
-        return body.includes('`') ? `regexp.MustCompile(${cString(body)})` : `regexp.MustCompile(\`${body}\`)`;
+        // `…` の中には ` を書けない。NUL と U+FEFF はソースの途中に書くと誤りになる（実際の結果）ので、"…" の中に \ の書き方で書く
+        return /[`\0\ufeff]/.test(body) ? `regexp.MustCompile(${TEXT.go(body)})` : `regexp.MustCompile(\`${body}\`)`;
       }
       case 'sakura': {
         // サクラエディタの検索ダイアログには、パターンをそのまま入れる。フラグは (?i) のように先頭に書く
@@ -466,7 +471,7 @@
     return `'${s.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
   }
 
-  // Java や Go の "…" の文字列
+  // Java の "…" の文字列
   function cString(s) {
     return `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
   }

@@ -15,3 +15,6 @@ self.onmessage = (e) => {
     self.postMessage({ id, error: String(err && err.message) });
   }
 };
+
+// 読み込みが終わったことを知らせる。画面側はこれを受け取ってから仕事を送り、打ち切りの時間を数え始める
+self.postMessage({ ready: true });

@@ -457,7 +457,10 @@
       }
       // [ と ] と、先頭の ^ は文字として入れる。[ は Java などで入れ子の文字クラスになり、先頭の ^ は「以外」の意味になる。
       // \d や \] のように \ を付けて書いたものはそのまま入れ、最後に 1 つだけある \ は、文字の \ として入れる（後ろの ] を文字にしてしまうため）
-      insertText(`[${neg ? '^' : ''}${v.replace(/\\[^]|[[\]\\]/gu, (m) => (m.length > 1 ? m : `\\${m}`)).replace(/^\^/, '\\^')}]`);
+      let body = v.replace(/\\[^]|[[\]\\]/gu, (m) => (m.length > 1 ? m : `\\${m}`)).replace(/^\^/, '\\^');
+      // Java とサクラエディタでは、&& が「両方に入る文字」の意味になるので、2 つ目の & に \ を付ける
+      if (Dialects.inList('java sakura', dialect)) body = body.replace(/&(?=&)/g, '&\\');
+      insertText(`[${neg ? '^' : ''}${body}]`);
     };
     $('class-add').addEventListener('click', () => addClass(false));
     $('class-neg-add').addEventListener('click', () => addClass(true));
@@ -775,8 +778,9 @@
   }
 
   let worker = null;
+  let workerReady = false; // ワーカーの読み込みが終わり、仕事を送れるか
   let workerUsable = typeof Worker === 'function';
-  let job = null; // 計算中の仕事 { id, re, text, lines, resolve, timer }
+  let job = null; // 計算中か、ワーカーの読み込みを待っている仕事 { id, re, text, lines, resolve, message, timer }
   let jobSeq = 0;
 
   function startWorker() {
@@ -784,6 +788,12 @@
     try {
       const w = new Worker('match-worker.js');
       w.onmessage = (e) => {
+        if (w !== worker) return;
+        if (e.data.ready) {
+          workerReady = true;
+          sendJob();
+          return;
+        }
         if (!job || e.data.id !== job.id) return;
         finishJob(e.data.error ? { matches: [], lineHits: null } : e.data);
       };
@@ -804,6 +814,17 @@
   function stopWorker() {
     if (worker) worker.terminate();
     worker = null;
+    workerReady = false;
+  }
+
+  // ワーカーの読み込みにかかった時間を計算の時間に入れないように、読み込みが終わってから仕事を送り、時間を数え始める
+  function sendJob() {
+    if (!job || !workerReady) return;
+    job.timer = setTimeout(() => {
+      stopWorker();
+      finishJob({ timeout: true });
+    }, MATCH_TIMEOUT_MS);
+    worker.postMessage(job.message);
   }
 
   function finishJob(result) {
@@ -815,7 +836,7 @@
 
   function cancelJob() {
     if (!job) return;
-    stopWorker();
+    if (workerReady) stopWorker(); // 読み込んでいる途中のワーカーは、次の仕事に使う
     finishJob({ stale: true });
   }
 
@@ -828,12 +849,9 @@
 
     return new Promise((resolve) => {
       const id = ++jobSeq;
-      const timer = setTimeout(() => {
-        stopWorker();
-        finishJob({ timeout: true });
-      }, MATCH_TIMEOUT_MS);
-      job = { id, re, text, lines, resolve, timer };
-      worker.postMessage({ id, source: re.source, flags: re.flags, text, max: MAX_MATCHES, lines, groupMap: lastMap, emptyMode: Dialects.emptyMode(dialect), program: lastProgram });
+      const message = { id, source: re.source, flags: re.flags, text, max: MAX_MATCHES, lines, groupMap: lastMap, emptyMode: Dialects.emptyMode(dialect), program: lastProgram };
+      job = { id, re, text, lines, resolve, message, timer: null };
+      sendJob();
     });
   }
 
@@ -1001,7 +1019,7 @@
   function expectationsChanged() {
     renderLines();
     renderBadge();
-    saveToHash(patternEl.value, currentFlags());
+    saveToHash();
   }
 
   function setupLines() {
@@ -1321,7 +1339,7 @@
     renderMeaning(src, flags);
     renderMatches(src ? lastRe : null);
     renderSample(src, flags);
-    saveToHash(src, flags);
+    saveToHash();
   }
 
   // ---------- 共有 URL ----------
@@ -1329,24 +1347,29 @@
   const MAX_SHARED_TEXT = 2000;
 
   let hashTimer = null;
-  function saveToHash(src, flags) {
+  // 入力のたびに書き換えないように、入力が止まるのを少し待ってから、今の内容をアドレス欄に入れる
+  function saveToHash() {
     clearTimeout(hashTimer);
-    hashTimer = setTimeout(() => {
-      const p = new URLSearchParams();
-      if (!isJs()) p.set('d', dialect);
-      if (src) p.set('p', src);
-      if (flags) p.set('f', flags);
-      const text = testEl.value;
-      if (text && text.length <= MAX_SHARED_TEXT) {
-        p.set('t', text);
-        // 期待は、行ごとに + - . の 1 文字で表す
-        const marks = testLines().map((line) => expectations.get(line) || '.').join('').replace(/\.+$/, '');
-        if (marks) p.set('e', marks);
-      }
-      if (lineModeEl.checked) p.set('l', '1');
-      const hash = p.toString();
-      history.replaceState(null, '', hash ? `#${hash}` : location.pathname + location.search);
-    }, 300);
+    hashTimer = setTimeout(writeHash, 300);
+  }
+
+  function writeHash() {
+    clearTimeout(hashTimer);
+    const p = new URLSearchParams();
+    if (!isJs()) p.set('d', dialect);
+    if (patternEl.value) p.set('p', patternEl.value);
+    const flags = currentFlags();
+    if (flags) p.set('f', flags);
+    const text = testEl.value;
+    if (text && text.length <= MAX_SHARED_TEXT) {
+      p.set('t', text);
+      // 期待は、行ごとに + - . の 1 文字で表す
+      const marks = testLines().map((line) => expectations.get(line) || '.').join('').replace(/\.+$/, '');
+      if (marks) p.set('e', marks);
+    }
+    if (lineModeEl.checked) p.set('l', '1');
+    const hash = p.toString();
+    history.replaceState(null, '', hash ? `#${hash}` : location.pathname + location.search);
   }
 
   function loadFromHash() {
@@ -1519,9 +1542,9 @@
       copy(code, `${Dialects.subject(dialect)}の形でコピーしました: ${code}`);
     });
     $('copy-link').addEventListener('click', () => {
-      saveToHash(patternEl.value, currentFlags());
+      writeHash();
       const note = testEl.value.length > MAX_SHARED_TEXT ? `（テスト文字列は ${MAX_SHARED_TEXT} 文字を超えるので、含めていません）` : '';
-      setTimeout(() => copy(location.href, `共有 URL をコピーしました${note}`), 350);
+      copy(location.href, `共有 URL をコピーしました${note}`);
     });
     $('clear').addEventListener('click', () => {
       if (!patternEl.value) return;
@@ -1566,7 +1589,7 @@
   setupSample();
   setupFolds();
   // 開いているタブのアドレス欄に共有 URL を貼ったときは、# のあとだけが変わり、ページは読み込み直されないので、ここで読み込む。
-  // saveToHash の history.replaceState では、このイベントは起きない
+  // writeHash の history.replaceState では、このイベントは起きない
   window.addEventListener('hashchange', () => {
     if (loadFromHash()) update();
   });
