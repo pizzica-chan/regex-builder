@@ -362,9 +362,13 @@
     };
     const checkProp = (it) => { const cls = propClass(it); if (cls && !hasCasedProp && foldChanges(cls)) hasCasedProp = true; };
     let hasBackref = false;
+    const seen = { skipped: false, stray: false, quantAfter: false }; // GNU grep で、行の選び方と一致の位置の求め方が食い違う書き方
     let hasWordAnchor = false; // \b \B \< \>
     const repeats = []; // 2 回以上繰り返す部分（後方参照が、前の回のグループの値を使えるか）
     (function walk(n) {
+      if (n.type === 'skipped') seen.skipped = true;
+      if (n.stray) seen.stray = true;
+      if (n.quantAfter) seen.quantAfter = true;
       switch (n.type) {
         case 'uprop': if (dialect === 'php') checkProp(n); break;
         case 'class':
@@ -378,7 +382,7 @@
         }); break;
         case 'alt': n.alts.forEach(walk); break;
         case 'quant':
-          if (n.possessive) n.jsExtra = ++next;
+          if (n.possessive && !n.target.noTarget) n.jsExtra = ++next;
           if (n.max > 1) repeats.push(n);
           walk(n.target);
           break;
@@ -749,7 +753,7 @@
           ? '(?:\\u{d}\\u{a}|\\u{d}(?!\\u{a})|[\\u{a}-\\u{c}\\u{85}\\u{2028}\\u{2029}])'
           : '(?:\\u{d}\\u{a}|[\\u{a}-\\u{d}\\u{85}\\u{2028}\\u{2029}])';
         case 'anchor': return anchor(n.kind, ctx);
-        case 'comment': case 'flags': return '';
+        case 'comment': case 'flags': case 'skipped': return '';
         case 'backref': {
           if (n.missing) return '(?!)';
           const js = groupMap[n.index];
@@ -794,6 +798,10 @@
           }
         }
         case 'quant': {
+          if (n.target.noTarget) {
+            notes.add('繰り返す対象のない {…} があります。Java は誤りにせず、空の文字列の繰り返しとして読むので、あってもなくても同じです（a{2}{3} は a{2} と同じ）。');
+            return '';
+          }
           // (\w*?)* や (b*?)? のように、中身が空にもなる部分の繰り返し。ほかの言語は、省ける回が空で終わるとそれで繰り返しを終えるが、
           // JavaScript は空の回を数えずに、中身のほかの候補（長い一致）を試し直すので、一致が変わる（tools/dialect-probe で確かめた）。
           // 0 回か 1 回の繰り返し（? と ??）は、空の回の決まりがない「または」の (?:X|) と (?:|X) で、ほかの言語と同じ動きにする
@@ -820,14 +828,16 @@
     let program = null;
     let anyBackref = false; // buildProgram で、後方参照を「どんな文字列でもよい」とみなすか
     let refStates = false; // buildProgram で、グループと後方参照の状態を作るか
+    let braceLiteral = false; // buildProgram で、無視される {（skipped）を文字として読むか
     // caseMode と useJsI を一時的に変えて buildProgram を呼ぶ
     const buildWith = (mode, opts = {}) => {
-      const saved = [caseMode, useJsI, anyBackref, refStates];
+      const saved = [caseMode, useJsI, anyBackref, refStates, braceLiteral];
       caseMode = mode;
       useJsI = false;
       anyBackref = !!opts.anyBackref;
       refStates = !!opts.refStates;
-      try { return buildProgram(ast, ctx); } finally { [caseMode, useJsI, anyBackref, refStates] = saved; }
+      braceLiteral = !!opts.braceLiteral;
+      try { return buildProgram(ast, ctx); } finally { [caseMode, useJsI, anyBackref, refStates, braceLiteral] = saved; }
     };
     if (posix) {
       program = buildProgram(ast, ctx);
@@ -842,10 +852,12 @@
         }
       }
       // 大文字と小文字を区別しないとき、一致する行を選ぶ決まりで組み立てた状態機械が違えば、filter に持たせる（match-core.js が使う）。
-      // 後方参照は「どんな文字列でもよい」とみなす（grep は、後方参照があっても、このようにして行を選ぶ）
-      if (program && ctx.i) {
-        const filter = buildWith('posix-line', { anyBackref: true });
-        const plain = program.refs ? buildWith('posix', { anyBackref: true }) : program;
+      // 後方参照は「どんな文字列でもよい」とみなす（grep は、後方参照があっても、このようにして行を選ぶ）。
+      // 正規表現の始めなどの、回数の指定ではない {（{name} など）は、行を選ぶときだけ文字として読まれる（実際の結果）
+      if (program && (ctx.i || seen.skipped)) {
+        const mode = ctx.i ? 'posix' : caseMode;
+        const filter = buildWith(ctx.i ? 'posix-line' : caseMode, { anyBackref: true, braceLiteral: true });
+        const plain = program.refs ? buildWith(mode, { anyBackref: true }) : program;
         if (filter && plain && JSON.stringify(filter.states) !== JSON.stringify(plain.states)) program.filter = filter;
       }
       if (program) {
@@ -863,6 +875,11 @@
       } else {
         notes.add('正規表現が大きいので、テストの欄ではいちばん長い一致ではなく、JavaScript と同じく左から順に試して最初に成り立った一致を出します。');
       }
+    }
+    if (posix) {
+      if (seen.skipped) notes.add('正規表現やグループの始めなどに書いた、回数の指定ではない { は、grep が行を選ぶときは文字として読まれ、一致の位置を求めるときは無視されます（{name} は、{name} のある行の name} に一致します）。文字として使うときは \\{ と書きます。');
+      if (seen.stray && ctx.i) notes.add('\\d のように、意味のない英小文字の前に \\ を付けると、大文字と小文字を区別しないとき、grep は行を選びますが、grep -o は一致を出しません（glibc の動き）。テストの欄では、その文字に一致させます。');
+      if (seen.quantAfter) notes.add('BRE の、部品のあとの位置の部品（a\\b など）のすぐあとの * や \\+ は、grep が行を選ぶときは繰り返しとして、一致の位置を求めるときは文字として読まれます。テストの欄では文字として読むので、grep では一致が出ないことがあります。');
     }
     // サクラエディタ本体は 1 行ずつ（行末の改行を含めて）正規表現に渡す。match-core.js の findAllPerLine で、同じように探す
     if (dialect === 'sakura') program = { perLine: true };
@@ -906,6 +923,7 @@
             return add({ t: 'gs', k: n.index, next: comp(n.body, end) });
           }
           case 'anchor': return add({ t: 'a', k: n.kind, next });
+          case 'skipped': return braceLiteral ? add({ t: 'c', re: lit('{'), next }) : next;
           case 'quant': {
             let e = next;
             if (n.max === Infinity) {
@@ -996,7 +1014,11 @@
           break;
         }
         case 'alt': f.alt = true; n.alts.forEach((a) => walk(a, ctx)); break;
-        case 'quant': walk(n.target, ctx); break;
+        case 'quant':
+          // (\\w*?)* のように、空の文字列にも一致する部分の繰り返し（emit の quant と同じ条件。0 回か 1 回の繰り返しも、動きが違う）
+          if (n.max > n.min && !n.target.noTarget && minWidth(n.target) === 0) f.emptyRepeat = true;
+          walk(n.target, ctx);
+          break;
         case 'group':
           if (n.kind === 'named') f.named = true;
           if (n.kind === 'capture') f.numbered = true;
@@ -1032,7 +1054,7 @@
           break;
         case 'set':
           if (/digit/.test(n.kind)) f.digit = true;
-          if (/word/.test(n.kind)) f.word = true;
+          if (/word/.test(n.kind)) { f.word = true; if (ctx.i) f.caseWord = true; }
           if (/space/.test(n.kind) && !/[hv]space/.test(n.kind)) f.space = true;
           if (/^non/.test(n.kind)) f.astral = true;
           if (/^non|space/.test(n.kind)) f.crossLine = true;
@@ -1113,7 +1135,7 @@
   }
 
   // 位置などの情報を除いた構文木。2 つの言語で同じ読み方をしたかを比べるのに使う
-  const IGNORE_KEYS = ['start', 'end', 'qStart', 'parts', 'raw', 'index', 'missing', 'quoted'];
+  const IGNORE_KEYS = ['start', 'end', 'qStart', 'parts', 'raw', 'index', 'missing', 'quoted', 'skipped', 'empty', 'stray', 'quantAfter'];
   const CHILD_KEYS = ['items', 'alts', 'body', 'target'];
   // JavaScript の \p{…} には js（テストの欄で動かす形）がないので、名前のまま補って比べる。
   // (?:…) は、JavaScript では noncapture、ほかの言語ではフラグのない modifier として読む（regex-explain.js の parseGroup）ので、そろえて比べる
@@ -1285,6 +1307,14 @@
       }
       // JavaScript の側の u フラグ。ほかの言語から JavaScript で使うときは、u フラグなしで使うものとして比べる
       const jsLegacy = from === 'js' ? !/[uv]/.test(flags) : to === 'js';
+      // 絵文字などを 2 文字として数えるか。JavaScript は u フラグがないとき
+      const units = (d) => (d === 'js' ? jsLegacy : D.codeUnits(d));
+      const midEmpty = (d) => d === 'java' || units(d);
+      // 英数字と _ だけの \w は、Go と、u フラグのある JavaScript では、大文字と小文字を区別しないとき ſ とケルビン記号にも一致する
+      const wordFold = (d) => d === 'go' || (d === 'js' && !jsLegacy);
+      if (used.caseWord && !D.unicodeWord(from) && !D.unicodeWord(to) && !D.asciiCaseOnly(from) && !D.asciiCaseOnly(to) && wordFold(from) !== wordFold(to)) {
+        minor.push(wordFold(to) ? '大文字と小文字を区別しないとき、\\w が ſ（U+017F）とケルビン記号（U+212A）にも一致します' : '大文字と小文字を区別しないとき、\\w が ſ（U+017F）とケルビン記号（U+212A）には一致しません');
+      }
       if (used.caseless && caseDiffers(used, from, to, jsLegacy)) {
         reasons.push('大文字と小文字を区別しないときに同じとみなす文字が違います（ı と i、ſ と s、ß と ss など）');
       }
@@ -1347,16 +1377,19 @@
       }
       if (used.canBeEmpty && D.emptyMode(from) !== D.emptyMode(to) && !D.isPosix(from) && !D.isPosix(to)) {
         reasons.push('長さ 0 の一致のあとの探し方が違うので、見つかる一致の数が変わることがあります（a?? や x* など）');
-      } else if (used.canBeEmpty && (from === 'java') !== (to === 'java') && !D.isPosix(from) && !D.isPosix(to)) {
-        // Java は長さ 0 の一致のあと UTF-16 の 1 単位だけ進む（tools/dialect-probe の \x{1F600}??）
-        minor.push(to === 'java' ? '長さ 0 の一致が、絵文字などの途中にも出ます' : '長さ 0 の一致が、絵文字などの途中には出ません');
+      } else if (used.canBeEmpty && midEmpty(from) !== midEmpty(to) && !D.isPosix(from) && !D.isPosix(to)) {
+        // Java は長さ 0 の一致のあと UTF-16 の 1 単位だけ進む（tools/dialect-probe の \x{1F600}??）。C# と、u フラグのない JavaScript も同じ
+        minor.push(midEmpty(to) ? '長さ 0 の一致が、絵文字などの途中にも出ます' : '長さ 0 の一致が、絵文字などの途中には出ません');
+      }
+      if (used.emptyRepeat && (from === 'js') !== (to === 'js') && !D.isPosix(from) && !D.isPosix(to)) {
+        minor.push('(\\w*?)* のように、空の文字列にも一致する部分を繰り返すときの動きが違うので、一致が変わることがあります');
       }
       // Python 3.13 の \B は、空の文字列には一致しない
       if (used.nonWordb && (from === 'python') !== (to === 'python')) {
         minor.push(to === 'python' ? '\\B が、空の文字列には一致しません' : '\\B が、空の文字列にも一致します');
       }
-      if (used.astral && D.codeUnits(from) !== D.codeUnits(to)) {
-        minor.push(D.codeUnits(to) ? '絵文字などを 2 文字として数えます（. や [^…] が絵文字の半分に一致します）' : '絵文字などを 1 文字として数えます');
+      if (used.astral && units(from) !== units(to)) {
+        minor.push(units(to) ? '絵文字などを 2 文字として数えます（. や [^…] が絵文字の半分に一致します）' : '絵文字などを 1 文字として数えます');
       }
       if (used.backref && (from === 'js') !== (to === 'js')) {
         reasons.push(to === 'js' ? '一致しなかったグループを参照すると、空文字列として一致します' : '一致しなかったグループを参照すると、その参照は失敗します');

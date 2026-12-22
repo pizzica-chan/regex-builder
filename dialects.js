@@ -182,18 +182,18 @@
     go: {
       alpha: 'A-Za-z', digit: '0-9', alnum: 'A-Za-z0-9', upper: 'A-Z', lower: 'a-z', space: '\\t-\\r\\x20',
       xdigit: '0-9A-Fa-f', word: 'A-Za-z0-9_', blank: '\\t\\x20', cntrl: '\\x00-\\x1f\\x7f',
-      punct: '!-\\/:-@\\[-`\\{-~', print: '\\x20-\\x7e', graph: '!-~',
+      punct: '!-\\/:-@\\[-`\\{-~', print: '\\x20-\\x7e', graph: '!-~', ascii: '\\x00-\\x7f',
     },
     php: {
       alpha: '\\p{L}', digit: '\\p{Nd}', alnum: '\\p{L}\\p{N}', upper: '\\p{Lu}', lower: '\\p{Ll}', xdigit: '0-9A-Fa-f',
-      word: '\\p{L}\\p{N}_', blank: SETS.hspace, space: SETS.space.php, cntrl: '\\p{Cc}', punct: `\\p{P}${ASCII_SYMBOLS}`,
+      word: '\\p{L}\\p{N}_', ascii: '\\x00-\\x7f', blank: SETS.hspace, space: SETS.space.php, cntrl: '\\p{Cc}', punct: `\\p{P}${ASCII_SYMBOLS}`,
       // 文字・記号・書式の文字（Cf）。U+061C、U+180E、U+2066〜U+2069 は除く。print は、さらに Zs の空白を含む
       graph: '[[\\p{L}\\p{M}\\p{N}\\p{P}\\p{S}\\p{Cf}]--[\\u061c\\u180e\\u2066-\\u2069]]',
       print: '[[\\p{L}\\p{M}\\p{N}\\p{P}\\p{S}\\p{Cf}\\p{Zs}]--[\\u061c\\u2066-\\u2069]]',
     },
     sakura: {
       alpha: '\\p{Alphabetic}', digit: '\\p{Nd}', alnum: '\\p{Alphabetic}\\p{Nd}', upper: '\\p{Uppercase}', lower: '\\p{Lowercase}',
-      xdigit: '0-9A-Fa-f', word: '\\p{Alphabetic}\\p{M}\\p{Nd}\\p{Pc}', blank: '\\t\\p{Zs}', space: SETS.space.sakura,
+      xdigit: '0-9A-Fa-f', ascii: '\\x00-\\x7f', word: '\\p{Alphabetic}\\p{M}\\p{Nd}\\p{Pc}', blank: '\\t\\p{Zs}', space: SETS.space.sakura,
       cntrl: '\\p{Cc}', punct: `\\p{P}${ASCII_SYMBOLS}`,
       // 空白・制御文字・未割り当て・サロゲート以外。print は、さらに Zs の空白を含む
       graph: '[^\\p{White_Space}\\p{Cc}\\p{Cn}\\p{Cs}]',

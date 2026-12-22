@@ -455,8 +455,9 @@
         insertText(posixClass(v, neg));
         return;
       }
-      // [ と ] と、先頭の ^ は文字として入れる。[ は Java などで入れ子の文字クラスになり、先頭の ^ は「以外」の意味になる
-      insertText(`[${neg ? '^' : ''}${v.replace(/[[\]]/g, '\\$&').replace(/^\^/, '\\^')}]`);
+      // [ と ] と、先頭の ^ は文字として入れる。[ は Java などで入れ子の文字クラスになり、先頭の ^ は「以外」の意味になる。
+      // \d や \] のように \ を付けて書いたものはそのまま入れ、最後に 1 つだけある \ は、文字の \ として入れる（後ろの ] を文字にしてしまうため）
+      insertText(`[${neg ? '^' : ''}${v.replace(/\\[^]|[[\]\\]/gu, (m) => (m.length > 1 ? m : `\\${m}`)).replace(/^\^/, '\\^')}]`);
     };
     $('class-add').addEventListener('click', () => addClass(false));
     $('class-neg-add').addEventListener('click', () => addClass(true));
@@ -1163,7 +1164,9 @@
     el.innerHTML = notes.map((n) => `<li>${esc(n)}</li>`).join('');
   }
 
+  let renderSeq = 0; // 何回目の renderMatches か
   async function renderMatches(re) {
+    const seq = ++renderSeq;
     const text = testEl.value;
     if (!re || !text) cancelJob(); // 計算中の古い結果が、あとから表示を上書きしないようにする
     renderNotes();
@@ -1183,7 +1186,7 @@
     // 行ごとに判定するときは、文字列全体での一致を表示しないので、行ごとにだけ調べる（計算の時間を延ばさないため）
     const lines = lineModeEl.checked ? testLines() : undefined;
     const result = await findMatches(re, lines ? '' : text, lines);
-    if (result.stale) return; // あとから入力された内容の結果を待つ
+    if (result.stale || seq !== renderSeq) return; // あとから入力された内容の結果を待つ
     if (result.timeout) {
       badge.state = 'timeout';
       clearMatches(`一致を調べるのに ${MATCH_TIMEOUT_MS / 1000} 秒以上かかったので、途中でやめました。` +
@@ -1198,7 +1201,7 @@
     // 一致したときは調べない（計算の時間が延びて、打ち切りの時間を超えないように）。打ち切ったときは知らせない
     if (!lineModeEl.checked && !matches.length && text.includes('\n')) {
       const extra = await findMatches(re, '', testLines());
-      if (extra.stale) return;
+      if (extra.stale || seq !== renderSeq) return;
       lastLineHits = extra.timeout ? null : extra.lineHits || null;
     }
     // 行ごとに判定するときは、色付けも行ごとの一致にして、文字列全体での一致の表は出さない（判定の表と食い違って見えるため）
@@ -1235,6 +1238,7 @@
   function japaneseError(src, flags) {
     try {
       window.RegexExplain.parse(src, flags, dialect);
+      if (isJs()) window.RegexExplain.checkJs(src, flags);
     } catch (e) {
       if (e instanceof RegexParseError) return { message: `${e.message}（${e.pos + 1}文字目）`, pos: e.pos };
     }
@@ -1349,6 +1353,7 @@
     if (!location.hash) return false;
     const p = new URLSearchParams(location.hash.slice(1));
     if (!p.has('p') && !p.has('t')) return false;
+    expectations.clear();
     setDialect(p.get('d') || 'js', false);
     // 正規表現の欄には改行を入れられないので、LF を \n、CR を \r の書き方にする。改行が残ると、コピーやコード例の文字列が切れる
     patternEl.value = (p.get('p') || '').replace(/\r/g, '\\r').replace(/\n/g, '\\n');
@@ -1563,7 +1568,6 @@
   // 開いているタブのアドレス欄に共有 URL を貼ったときは、# のあとだけが変わり、ページは読み込み直されないので、ここで読み込む。
   // saveToHash の history.replaceState では、このイベントは起きない
   window.addEventListener('hashchange', () => {
-    expectations.clear();
     if (loadFromHash()) update();
   });
   if (!loadFromHash()) {

@@ -39,6 +39,7 @@
         out[out.length - 1] = {
           type: 'literal',
           value: prev.value + it.value,
+          ...(prev.stray || it.stray ? { stray: true } : {}),
           parts: [...(prev.parts || [{ start: prev.start, end: prev.end }]), { start: it.start, end: it.end }],
           start: prev.start,
           end: it.end,
@@ -90,13 +91,21 @@
       const items = [];
       // 正規表現の始め、グループの始め、「または」のあと、^ のあと。ERE では、ここの * + ? { は無視され、BRE の * は文字になる
       let atStart = true;
+      let first = true; // BRE で、まだ位置の部品しか読んでいないか
       while (i < src.length && !atAlt() && !(depth > 0 && atClose())) {
         if (bre && src.startsWith('\\)', i)) err('「\\)」に対応する「\\(」がありません');
         let atom = parseAtom(atStart, depth);
         if (atom === null) continue;
+        if (atom.type === 'skipped') { items.push(atom); continue; }
         // 位置の部品（^ $ \b \< など）のあとの * は、ERE では無視され、BRE では文字になる（位置を繰り返す意味にはならない。実際の結果）
         const anchor = atom.type === 'anchor';
-        if (!anchor) atom = parseQuants(atom);
+        if (!anchor) { atom = parseQuants(atom); first = false; }
+        // BRE では、部品のあとの位置の部品（a\b など）のすぐあとの \{ は、回数の指定として読めなければ誤りになる。
+        // 読める回数と * \+ \? は、行を選ぶときは繰り返しとして、一致の位置を求めるときは文字として読まれる（実際の結果）
+        if (bre && anchor && !first) {
+          if (src.startsWith('\\{', i)) readInterval();
+          if (/^(?:\*|\\[+?{])/.test(src.slice(i))) atom.quantAfter = true;
+        }
         atStart = anchor;
         items.push(atom);
       }
@@ -104,13 +113,15 @@
     }
 
     // {n}、{n,}、{,m}、{n,m}、{,}。BRE は \{ と \} で囲む。数のない {x} や閉じない {1 は、ERE では文字として読む（実際の結果）
-    function readInterval() {
+    // peek が true なら、書き方の誤りを知らせずに、回数の指定かどうかだけを調べる
+    function readInterval(peek = false) {
       const open = bre ? '\\{' : '{';
       const close = bre ? '\\}' : '}';
       if (!src.startsWith(open, i)) return null;
       const re = bre ? /^\\\{(\d*)(,(\d*))?\\\}/ : /^\{(\d*)(,(\d*))?\}/;
       const m = re.exec(src.slice(i));
       if (!m || (m[1] === '' && !m[2])) {
+        if (peek) return null;
         if (bre) err('「\\{」に対応する「\\}」がないか、回数の書き方が正しくありません');
         // ERE で、{ のあとが数字と , だけで } で閉じるのに回数として読めないもの（{} や {1,2,3}）は誤り（実際の結果）
         if (/^\{[\d,]*\}/.test(src.slice(i))) err('回数の指定 {n,m} の書き方が正しくありません');
@@ -148,10 +159,12 @@
       const start = i;
       const c = src[i];
       if (!bre && atStart && /[*+?{]/.test(c)) {
-        // ただし、グループの始めで無視される記号のすぐあとが ) のとき（(?) や (*)）は誤り（実際の結果）
-        if (depth > 0 && src[i + 1] === ')' && src[i - 1] === '(') err(`${dsub}では、( のすぐあとに ${c} だけを書けません`);
+        // 回数の指定として読めない {（{name} など）は、一致の位置を求めるときは無視され、行を選ぶときは文字として読まれる（translate.js）
+        const literalBrace = c === '{' && !readInterval(true);
         i++;
-        return null;
+        // 無視される記号のすぐあとの ) は、グループを閉じずに、文字として読まれる（(?) や (a|*) は、閉じ括弧が足りない誤りになる。実際の結果）
+        if (depth > 0 && src[i] === ')') { i++; return { type: 'char', value: ')', start, end: i }; }
+        return literalBrace ? { type: 'skipped', start, end: i } : null;
       }
       if (bre && atStart && c === '*') { i++; return { type: 'char', value: '*', start, end: i }; }
       if (c === '[') return parseBracket();
@@ -202,7 +215,8 @@
       const anchor = { b: 'wordb', B: 'nonwordb', '<': 'wordStart', '>': 'wordEnd', '`': 'strStart', "'": 'strEnd' }[ch];
       if (anchor) return { type: 'anchor', kind: anchor, start, end: i };
       // ほかの文字の前の \ は、その文字として読む（\t は t、\d は d。実際の結果）
-      return { type: 'char', value: ch, start, end: i };
+      // 英小文字のとき（\d など）は、大文字と小文字を区別しないと grep -o が一致を出さない（translate.js の注意）
+      return { type: 'char', value: ch, start, end: i, ...(/[a-z]/.test(ch) ? { stray: true } : {}) };
     }
 
     // 文字クラス。中の \ は文字のまま読む（[\n] は \ と n）。[:alpha:] [=e=] [.a.] が書ける
@@ -220,7 +234,12 @@
       let equiv = false;
       const element = () => {
         const m = /^\[([.=])(.+?)\1\]/su.exec(src.slice(i));
-        if (!m) return null;
+        if (!m) {
+          if (/^\[[.=]/.test(src.slice(i))) err(`「${src.slice(i, i + 2)}」に対応する「${src[i + 1]}]」がありません`, i);
+          return null;
+        }
+        // [.あ.] のような ASCII の外の文字は誤り（ja_JP.UTF-8 と C.UTF-8 の grep の実際の結果。[=あ=] は書ける）
+        if (m[1] === '.' && m[2].codePointAt(0) > 0x7f) err(`${dsub}では、[.….] の中に書けるのは ASCII の文字だけです`, i);
         if ([...m[2]].length !== 1) err(`${dsub}では、[${m[1]}…${m[1]}] の中には 1 文字だけ書けます`, i);
         i += m[0].length;
         if (m[1] === '=') equiv = true;
@@ -242,6 +261,7 @@
         const from = element() ?? readChar();
         if (src[i] === '-' && i + 1 < src.length && src[i + 1] !== ']') {
           i++;
+          if (equiv || src.startsWith('[=', i)) err('文字クラスの範囲（a-z）の端に、[=a=] は使えません', istart);
           if (src.startsWith('[:', i)) err('文字クラスの範囲（a-z）の端に、[:alpha:] のような文字の集まりは使えません', istart);
           const to = element() ?? readChar();
           if (from.codePointAt(0) > to.codePointAt(0)) err('文字クラスの範囲の順番が逆です', istart);
@@ -348,7 +368,11 @@
       const start = i;
       const items = [];
       while (i < src.length && src[i] !== '|' && src[i] !== ')') {
-        const atom = parseQuant(parseAtom());
+        const one = parseAtom();
+        // \Qab\E* の繰り返しは、囲んだ部分の最後の文字（b）だけに付く（Java、PHP、Go の実際の結果。サクラエディタも同じとみなす。確かめていない）
+        const last = one.type === 'literal' && one.quoted && quantAhead() ? splitQuoted(one) : null;
+        if (last && last.head) items.push(last.head);
+        const atom = parseQuant(last ? last.char : one);
         // サクラエディタ（Onigmo）は、(?i) からグループの終わりまでを 1 つのまとまりとして読む。
         // そのため a(?i)b|c は a(?i:b|c) と同じになる（ほかの言語では (?:ab|(?i)c) に近い）。
         // (?i) の前にコメントとフラグしかなければ、どちらの読み方でも意味は同じなので、まとめない
@@ -379,14 +403,79 @@
         err(`「${c}」の前に、繰り返す対象がありません`);
       }
       if (c === '{') {
-        if (readBraceQuant()) err('「{…}」の前に、繰り返す対象がありません');
+        if (readBraceQuant()) {
+          if (dialect !== 'java') err('「{…}」の前に、繰り返す対象がありません');
+          // Java は誤りにせず、空の文字列の繰り返しとして読む（{2} や a{2}{3} の {3} は、あってもなくても同じ。実際の結果）
+          return { type: 'seq', items: [], noTarget: true, start, end: i };
+        }
         if (dialect === 'java') err('Java では、{ を文字として使うときは \\{ と書きます');
       }
       return { type: 'char', value: readChar(), start, end: i };
     }
 
+    // \Q…\E の最後の 1 文字と、その前の部分（1 文字だけなら null）に分ける
+    function splitQuoted(n) {
+      const value = [...n.value];
+      const ch = value.pop();
+      const at = n.start + 2 + n.value.length - ch.length;
+      return {
+        head: value.length ? { ...n, value: value.join(''), end: at } : null,
+        char: { type: 'char', value: ch, start: value.length ? at : n.start, end: n.end, quoted: true },
+      };
+    }
+
+    // 部品と、その繰り返しの記号の間にあっても、ないものとして読まれる書き方の長さ。a(?#…)* は a* と同じになる（実際の結果）。
+    // コメントと、中身のない \Q\E と、PHP の \Q のない \E
+    function ignoredLength(k) {
+      if (isJs) return 0;
+      const from = k;
+      for (;;) {
+        const rest = src.slice(k, k + 4);
+        const close = rest.startsWith('(?#') && can('comment') ? src.indexOf(')', k) : -1;
+        if (close >= 0) k = close + 1;
+        else if (rest === '\\Q\\E' && can('quoteQE') && dialect !== 'sakura') k += 4;
+        else if (dialect === 'php' && rest.startsWith('\\E')) k += 2;
+        else return k - from;
+      }
+    }
+    // 今の位置（ないものとして読む書き方があれば、そのあと）が、繰り返しの記号か
+    function quantAhead() {
+      const saved = i;
+      i += ignoredLength(i);
+      const yes = /[*+?]/.test(src[i] || '') || (src[i] === '{' && !!readBraceQuant());
+      i = saved;
+      return yes;
+    }
+
+    // Go は、回数の指定を入れ子にしたとき、掛け合わせた回数が 1000 を超えると誤りにする（(?:a{500}){3} など。regexp/syntax の repeatIsValid と同じ決まり）
+    function goRepeatTooBig(n, left) {
+      if (!n || typeof n !== 'object') return false;
+      // * + ? は、回数の指定として数えない
+      if (n.type === 'quant' && src[n.qStart] === '{') {
+        const m = n.max === Infinity ? n.min : n.max;
+        if (n.max === 0) return false;
+        if (m > left) return true;
+        if (m > 0) left = Math.floor(left / m);
+      }
+      return ['items', 'alts', 'body', 'target'].some((k) => (Array.isArray(n[k]) ? n[k].some((x) => goRepeatTooBig(x, left)) : goRepeatTooBig(n[k], left)));
+    }
+
     function parseQuant(atom) {
+      if (!quantAhead()) return atom;
+      const skipped = [];
+      const skipIgnored = () => {
+        const len = ignoredLength(i);
+        if (len) skipped.push({ type: 'comment', start: i, end: i + len });
+        i += len;
+      };
+      skipIgnored();
       const qStart = i;
+      // コメントや (?i) は、繰り返しの対象にならない。中身のない \Q\E も同じだが、サクラエディタだけは空の文字列を繰り返す
+      if ((atom.type === 'comment' && !(dialect === 'sakura' && atom.empty)) || atom.type === 'flags') {
+        if (dialect === 'java' && src[i] === '{') return atom; // 対象のない {…} として読む（parseAtom）
+        if (atom.type === 'flags' && dialect === 'go') err('このツールは、(?i) のようなフラグのすぐあとの繰り返しには対応していません', qStart);
+        err(`「${src[i] === '{' ? '{…}' : src[i]}」の前に、繰り返す対象がありません`, qStart);
+      }
       let min;
       let max;
       const c = src[i];
@@ -407,17 +496,20 @@
       if (atom.type === 'anchor' && !isJs && !can('anchorQuant')) err(`${dsub}では、位置を表す部品（^ や \\b など）は繰り返せません`, qStart);
       let lazy = false;
       let possessive = false;
+      // PHP と C# は、a*(?#…)? の ? を、最短一致の ? として読む（Java の a*\Q\E? も同じ。PHP と Java は実際の結果。C# は確かめていない）
+      if (['php', 'cs', 'java'].includes(dialect) && /[?+]/.test(src[i + ignoredLength(i)] || '')) skipIgnored();
       if (src[i] === '?') { lazy = true; i++; }
       else if (src[i] === '+' && !isJs) {
         if (can('possessive')) { possessive = true; i++; }
         else if (dialect === 'cs') err(`${dsub}では *+ のような、戻って試し直さない繰り返し（強欲な繰り返し）は使えません`);
         else err(`${dsub}では、繰り返しの記号を重ねられません`);
       }
-      let node = { type: 'quant', min, max, lazy, possessive, target: atom, start: atom.start, qStart, end: i };
+      let node = { type: 'quant', min, max, lazy, possessive, target: atom, start: atom.start, qStart, end: i, ...(skipped.length ? { skipped } : {}) };
+      if (dialect === 'go' && c === '{' && goRepeatTooBig(node, 1000)) err('Go では、回数の指定を入れ子にするとき、掛け合わせた回数は 1000 までです', qStart);
       if (dialect === 'sakura') node = reduceNestedQuant(node);
       // サクラエディタ（Onigmo）は a** のように繰り返しを重ねられる
-      if (can('nestedQuant') && /[*+?]/.test(src[i] || '')) return parseQuant(node);
-      if (can('nestedQuant') && src[i] === '{' && readBraceQuant()) return parseQuant(node);
+      // Go は、間に \Q\E を挟むと重ねられる（実際の結果）
+      if ((can('nestedQuant') || (dialect === 'go' && ignoredLength(i))) && quantAhead()) return parseQuant(node);
       return node;
     }
 
@@ -522,7 +614,9 @@
         }
       } else if (rest.startsWith('?')) {
         const look = /^\?(?:[=!]|<[=!])/.exec(rest);
-        if (look) {
+        if (/^\?<?\*/.test(rest) && dialect === 'php') {
+          err('このツールは、(?*…) と (?<*…)（中を試し直す先読み・後読み）には対応していません', start);
+        } else if (look) {
           if (!can('lookahead')) err(`${dsub}では、先読みと後読み（(?=…) など）は使えません`, start);
           kind = { '?=': 'lookahead', '?!': 'neglookahead', '?<=': 'lookbehind', '?<!': 'neglookbehind' }[look[0]];
           i += look[0].length;
@@ -622,7 +716,15 @@
         if (/[1-9]/.test(c)) {
           const m = /^\d+/.exec(src.slice(i));
           i += m[0].length;
-          return { type: 'backref', index: Number(m[0]), raw: m[0], start, end: i };
+          let raw = m[0];
+          // u フラグがなく、グループの数を超える \18 などは、文字の並び（U+0001 と 8）として読まれる。
+          // 後ろの繰り返しは最後の文字だけに付くので、先頭の 1 文字だけを読み、残りは文字として読む
+          if (!unicode && quantAhead() && Number(raw) > totalGroups()) {
+            const len = /[89]/.test(raw[0]) ? 1 : readLegacyOctal(raw).len;
+            i -= raw.length - len;
+            raw = raw.slice(0, len);
+          }
+          return { type: 'backref', index: Number(m[0]), raw, start, end: i };
         }
         if (c === 'k' && (unicode || hasNamedGroups)) {
           const m = /^k<([^>]+)>/.exec(src.slice(i));
@@ -729,11 +831,18 @@
         }
         if (/^g[<']/.test(tail)) err('このツールは、\\g<name> のような部分式の呼び出しには対応していません', start);
       }
-      // PHP の \N は、改行（LF）以外の 1 文字（s フラグにかかわらない）
-      if (c === 'N' && can('notNewline') && src[i + 1] !== '{') {
+      // PHP の \N は、改行（LF）以外の 1 文字（s フラグにかかわらない）。\N{2} の {2} は回数、\N{U+3042} は文字コード（実際の結果）
+      if (c === 'N' && can('notNewline') && (km = /^N\{U\+([0-9a-fA-F]+)\}/.exec(src.slice(i)))) {
+        const cp = parseInt(km[1], 16);
+        if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) err('PHP では、この文字コードは書けません', start);
+        i += km[0].length;
+        return { type: 'char', value: String.fromCodePoint(cp), start, end: i };
+      }
+      if (c === 'N' && can('notNewline') && (src[i + 1] !== '{' || /^N\{\d+(?:,\d*)?\}/.test(src.slice(i)))) {
         i++;
         return { type: 'class', negate: true, items: [{ type: 'char', value: '\n', start, end: i }], start, end: i };
       }
+      if (c === 'C' && dialect === 'php') err('このツールは、\\C（1 バイトに一致する書き方）には対応していません', start);
       if (c === 'X' && can('grapheme')) err('このツールは、\\X（見た目の 1 文字にまとまる文字の並び）には対応していません', start);
       if (c === 'K' && can('keepOut')) err('このツールは、\\K（一致した文字列の始まりを、その位置に決め直す書き方）には対応していません', start);
       if (c === 'Q') {
@@ -742,9 +851,11 @@
         const end = close < 0 ? src.length : close;
         const value = src.slice(i + 1, end);
         i = close < 0 ? src.length : close + 2;
-        if (!value) return { type: 'comment', start, end: i };
+        if (!value) return { type: 'comment', empty: true, start, end: i };
         return { type: 'literal', value, start, end: i, quoted: true, parts: [] };
       }
+      // PHP は、\Q のない \E を無視する（実際の結果）
+      if (c === 'E' && dialect === 'php') { i++; return { type: 'comment', empty: true, start, end: i }; }
       if (c === 'R') {
         if (!can('linebreakR')) err(`${dsub}では \\R は使えません`, start);
         i++;
@@ -833,6 +944,9 @@
           return charAt(parseInt(m[0].slice(1), 8), m[0].length);
         }
         m = c === '0' ? /^0[0-7]{0,2}/.exec(rest) : /^[1-7][0-7]{0,2}/.exec(rest);
+        // Go は 0 で始まらない 1 桁（[\1]）を、Python は \377 を超える値を誤りにする（実際の結果）
+        if (dialect === 'go' && c !== '0' && m[0].length < 2) err('Go では、文字クラスの中に \\1 のような書き方は使えません。\\x01 のように書きます', start);
+        if (dialect === 'python' && parseInt(m[0], 8) > 0o377) err('Python では、8進数の文字コードは \\377 までです', start);
         return charAt(parseInt(m[0], 8), m[0].length);
       }
       if (c === 'x') {
@@ -902,6 +1016,8 @@
       }
       if (inClass && c === 'b' && (dialect === 'java' || dialect === 'go')) err(`${dsub}では、文字クラスの中に \\b は使えません`, start);
       const ch = readChar();
+      // PHP は、文字クラスの中の \8、\9、\g を、\ のあとの文字として読む（実際の結果）
+      if (inClass && dialect === 'php' && /[89g]/.test(ch)) return { type: 'char', value: ch, start, end: i };
       // C# は、意味のない英字のほか、_ やひらがななど単語の文字のエスケープも誤りにする。Go は ASCII 以外の文字のエスケープを誤りにする（実際の結果）
       const badEscape = (/[A-Za-z0-9]/.test(ch) && !can('unknownLetterEscape'))
         || (dialect === 'cs' && /[\p{L}\p{Mn}\p{Nd}\p{Pc}‌‍]/u.test(ch))
@@ -919,19 +1035,36 @@
       let negate = false;
       if (src[i] === '^') { negate = true; i++; }
       const items = [];
+      // PHP は、文字クラスの中でも \Q のない \E を無視する
+      const skipE = () => {
+        const from = i;
+        while (dialect === 'php' && src.startsWith('\\E', i)) i += 2;
+        return i > from;
+      };
+      // [:alpha:] の形で始まっているか。形になっていなければ、[ と : は 1 つずつの文字として読む（[[:] など。実際の結果）。
+      // Go は、あとのどこかに :] があれば [:alpha:] の形とみなす。PHP は、間に ] や [: があれば、そうみなさない（PCRE2 の check_posix_syntax と同じ決まり）
+      const posixAt = (k) => src.startsWith('[:', k) && (dialect === 'go' ? src.indexOf(':]', k + 2) >= 0
+        : /^\[:(?:\\[\]\\]|(?!\[:|:\])[^\]])*:\]/.test(src.slice(k)));
       // JavaScript 以外では、[ や [^ のすぐあとの ] は文字として読む
       let first = !isJs;
       while (i < src.length && (src[i] !== ']' || first)) {
+        if (skipE()) continue;
         first = false;
         if (dialect === 'php' && src[i] === '[' && /^[.=]$/.test(src[i + 1] || '') && posixLike(i)) {
           err('PHP では、[.a.] と [=a=] の書き方は使えません', i);
         }
-        if (!isJs && src[i] === '[' && src[i + 1] === ':' && can('posix')) {
+        if (!isJs && can('posix') && posixAt(i)) {
+          if (dialect === 'php' && /^\[:[<>]:\]/.test(src.slice(i))) err('このツールは、[[:<:]] と [[:>:]]（単語の始まりと終わり）には対応していません');
           const m = /^\[:(\^?)([a-z]+):\]/.exec(src.slice(i));
           if (!m) err('POSIX の文字クラス（[:alpha:] など）の書き方が正しくありません');
+          if (!D.posixToJs(m[2], dialect)) err(`[:${m[2]}:] という POSIX の文字クラスはありません`);
           const pstart = i;
           i += m[0].length;
           items.push({ type: 'posix', name: m[2], negate: m[1] === '^', start: pstart, end: i });
+          // [[:alpha:]-z] も、[\w-z] と同じく、PHP とサクラエディタでは誤りになる
+          if (!can('classSetDash') && src[i] === '-' && i + 1 < src.length && src[i + 1] !== ']') {
+            err('文字クラスの範囲（a-z）の端に、[:alpha:] のような文字の集まりは使えません', pstart);
+          }
           continue;
         }
         const nestedAt = (k) => !isJs && can('classNested') && (src[k] === '[' || src.startsWith('&&', k));
@@ -944,12 +1077,17 @@
           i++;
           return { type: 'class', negate, items, subtract: sub, start, end: i };
         }
-        const a = parseClassAtom();
+        let a = parseClassAtom();
+        // Java は、[\v-~] のように範囲の始めに書いた \v を、垂直タブ（U+000B）として読む（実際の結果）
+        if (dialect === 'java' && a.kind === 'vspace' && src[i] === '-' && i + 1 < src.length && src[i + 1] !== ']') a = { type: 'char', value: '\v', start: a.start, end: a.end };
+        skipE();
         if (src[i] === '-' && nestedAt(i + 1)) err('このツールは、文字クラスの入れ子（[a[b]]）と && には対応していません');
+        if (dialect === 'php' && /^-(?:\\E)+\]/.test(src.slice(i))) { items.push(a); continue; }
         if (src[i] === '-' && i + 1 < src.length && src[i + 1] !== ']' && !(dialect === 'cs' && src[i + 1] === '[')) {
           if (a.type === 'char') {
             const dash = i;
             i++;
+            skipE();
             const b = parseClassAtom();
             if (b.type === 'char') {
               if (!isJs && a.value.codePointAt(0) > b.value.codePointAt(0)) err('文字クラスの範囲の順番が逆です', a.start);
@@ -1019,6 +1157,12 @@
         if (g && ref.start < g.end) err('Python では、グループの中から、そのグループ自身は参照できません', ref.start);
       }
     }
+    // Java は、あとにあるグループを名前で参照すると誤りにする（番号なら誤りにしない。実際の結果）
+    if (dialect === 'java') {
+      for (const ref of namedRefs) {
+        if (ref.start < groups.find((x) => x.name === ref.name).start) err('Java では、あとにあるグループは名前で参照できません', ref.start);
+      }
+    }
     for (const ref of numRefs) {
       if (ref.index <= groupCount) continue;
       // Java は、ないグループへの参照を誤りにしない（一致しないだけ）
@@ -1032,6 +1176,65 @@
     if (dialect === 'sakura') for (const lb of lookbehinds) checkSakuraLookbehind(lb, err);
 
     return { ast, groupCount, dialect };
+  }
+
+  // JavaScript（ブラウザ）が誤りにする書き方のうち、parse が読めてしまうものを探し、最初の 1 つを日本語の誤りとして投げる。
+  // ブラウザが誤りにしたときに、英語の説明の代わりに使う。parse で誤りにしないのは、書きかけのときにも説明と色分けを出すため
+  function checkJs(src, flags) {
+    const unicode = /[uv]/.test(flags);
+    const err = (msg, pos) => { throw new RegexParseError(msg, pos); };
+    const { ast: tree, groupCount: total } = parse(src, flags, 'js');
+    const named = /"kind":"named"/.test(JSON.stringify(tree));
+    const checkProp = (n) => {
+      try { new RegExp(`\\p{${n.value}}`, 'u'); } catch (_) { err(`JavaScript では \\p{${n.value}} という名前は使えません`, n.start); } // eslint-disable-line no-new
+    };
+    const checkChar = (n, inClass) => {
+      const raw = src.slice(n.start, n.end);
+      if (!unicode && named && raw === '\\k') err('名前付きグループがあるときは、\\k は \\k<name> の形でしか使えません', n.start);
+      if (!unicode) return;
+      if (!inClass && /^[{}\]]$/.test(raw)) err(`u フラグを付けると、${raw} を文字として使うときは \\${raw} と書きます`, n.start);
+      if (raw[0] !== '\\') return;
+      const ok = /^\\(?:[\^$\\.*+?()[\]{}|/]|[fnrtv0]|c[A-Za-z]|x[\da-fA-F]{2}|u[\da-fA-F]{4}|u\{[\da-fA-F]+\})$/.test(raw) || (inClass && /^\\[b-]$/.test(raw));
+      if (raw === '\\0' && /\d/.test(src[n.end] || '')) err('u フラグを付けると、\\01 のような8進数の書き方は使えません。\\x01 のように書きます', n.start);
+      if (!ok) err(`u フラグを付けると、${raw === '\\' ? src.slice(n.start, n.end + 1) : raw} という書き方は使えません`, n.start);
+    };
+    (function walk(n) {
+      if (n.type === 'quant') {
+        const t = n.target;
+        const look = t.type === 'group' && /look/.test(t.kind);
+        if (t.type === 'anchor') err('JavaScript では、位置を表す部品（^ や \\b など）は繰り返せません', n.qStart);
+        if (look && (unicode || t.kind.endsWith('behind'))) err(`${unicode ? 'u フラグを付けると、' : 'JavaScript では、'}${t.kind.endsWith('behind') ? '後読み' : '先読み'}は繰り返せません`, n.qStart);
+      }
+      if (n.type === 'char') checkChar(n, false);
+      if (n.type === 'uprop') checkProp(n);
+      if (n.type === 'literal') for (const p of n.parts || []) checkChar(p, false);
+      if (n.type === 'class') {
+        n.items.forEach((it, k) => {
+          if (it.type === 'range' && it.from.codePointAt(0) > it.to.codePointAt(0)) err('文字クラスの範囲の順番が逆です', it.start);
+          if (it.type === 'char') checkChar(it, true);
+          if (it.type === 'uprop') checkProp(it);
+          if (it.type === 'range') {
+            // 端の書き方を取り出す（\! のような 1 文字のエスケープなら 2 文字、そうでなければ長さは問わない）
+            const raw = src.slice(it.start, it.end);
+            const m = /^(\\[^])-|-(\\[^])$/.exec(raw);
+            if (m && m[1]) checkChar({ start: it.start, end: it.start + 2 }, true);
+            else if (m) checkChar({ start: it.end - 2, end: it.end }, true);
+          }
+          // [\w-z] は、u フラグがなければ - を文字として読む
+          const isSet = (x) => x && /^(?:set|uprop)$/.test(x.type);
+          if (unicode && it.type === 'char' && src.slice(it.start, it.end) === '-' && k > 0 && k < n.items.length - 1 && (isSet(n.items[k - 1]) || isSet(n.items[k + 1]))) {
+            err('u フラグを付けると、文字クラスの範囲（a-z）の端に、\\d のような文字の集まりは使えません', it.start);
+          }
+        });
+      }
+      if (n.type === 'backref' && n.name == null && unicode && n.index > total) err(`グループ${n.index}はありません`, n.start);
+      for (const k of ['items', 'alts', 'body', 'target']) {
+        if (n.type === 'class') break;
+        const v = n[k];
+        if (Array.isArray(v)) v.forEach(walk);
+        else if (v) walk(v);
+      }
+    })(tree);
   }
 
   // サクラエディタ（Onigmo）の後読みの中に書けないもの（tools/dialect-probe で実際に動かして調べた）
@@ -1282,7 +1485,7 @@
 
   const POSIX_NAMES = {
     alpha: '英字', digit: '数字', alnum: '英数字', upper: '大文字', lower: '小文字', space: '空白', punct: '記号',
-    xdigit: '16進数の数字', word: '単語の文字', blank: 'スペースとタブ', cntrl: '制御文字', print: '表示できる文字', graph: '空白以外の表示できる文字',
+    xdigit: '16進数の数字', ascii: 'ASCII の文字', word: '単語の文字', blank: 'スペースとタブ', cntrl: '制御文字', print: '表示できる文字', graph: '空白以外の表示できる文字',
   };
   // PHP とサクラエディタでは、POSIX の文字クラスが英字以外にも広がる（Go は英字などの ASCII だけ）
   const POSIX_NAMES_UNICODE = {
@@ -1515,7 +1718,8 @@
       case 'anchor': return anchorTree(node, ctx);
       case 'backref': return backrefText(node, ctx);
       case 'flags': return `ここから後ろ（グループの終わりまで。あとに続く「または」の候補にも効く）は、${flagsText(node.on, node.off)}`;
-      case 'comment': return 'コメント（一致には関係しない）';
+      case 'comment': return node.empty ? '何もない（\\Q と \\E の間が空か、\\Q のない \\E。一致には関係しない）' : 'コメント（一致には関係しない）';
+      case 'skipped': return '無視される { （grep は、行を選ぶときは文字の { として、一致の位置を求めるときはないものとして読む）';
       case 'linebreak': return '改行 1 つ（CRLF・LF・CR など）';
       default: {
         const noun = singleNoun(node, ctx);
@@ -1568,6 +1772,8 @@
 
     const noun = singleNoun(t, ctx);
     if (noun) return { ...base, html: `${noun}が${countText(node.min, node.max, '文字')}${quantNote(node)}` };
+
+    if (t.noTarget) return { ...base, html: '何もない（繰り返す対象がないので、Java は空の文字列の繰り返しとして読む。あってもなくても同じ）' };
 
     const optional = node.min === 0 && node.max === 1;
     const verb = optional ? 'あってもなくてもよい' : `${countText(node.min, node.max, '回')}繰り返す`;
@@ -1646,7 +1852,7 @@
           ? mapSeq(node.items, seqCtx(node, ctx), short).filter((t) => t).join(` ${ARROW} `) || '何もない'
           : '何もない';
       case 'flags': return `〔ここから後ろは、${flagsText(node.on, node.off)}〕`;
-      case 'comment': return '';
+      case 'comment': case 'skipped': return '';
       case 'linebreak': return '改行 1 つ';
       case 'alt':
         return `［${altChain(node, ctx)}］`;
@@ -1666,6 +1872,7 @@
         }
       }
       case 'quant': {
+        if (node.target.noTarget) return '何もない';
         const noun = singleNoun(node.target, ctx);
         if (noun) return `${noun}が${countText(node.min, node.max, '文字')}${quantNote(node)}`;
         return node.min === 0 && node.max === 1
@@ -1698,7 +1905,7 @@
     const tail = isAnchor(items[items.length - 1], 'end');
     if (tail) items = items.slice(0, -1);
     // 文字だけの手順は、1 行で見ても文字だと分かるよう「という文字」を付ける。コメントは手順に入れない
-    const steps = mapSeq(items, ctx, (n, c) => (n.type === 'comment' ? null
+    const steps = mapSeq(items, ctx, (n, c) => (/^(?:comment|skipped)$/.test(n.type) ? null
       : step(n, short(n, c) + (n.type === 'char' || n.type === 'literal' ? ' という文字' : '')))).filter(Boolean);
 
     let scope;
@@ -1747,6 +1954,7 @@
         case 'quant':
           walk(n.target, depth);
           add(n.qStart, n.end, 'quant');
+          (n.skipped || []).forEach((it) => walk(it, depth));
           break;
         case 'group': {
           // サクラエディタの (?i) からグループの終わりまでのまとまりには、閉じ括弧がない
@@ -1763,10 +1971,10 @@
         }
         case 'class': case 'set': case 'uprop': case 'dot': case 'linebreak': add(n.start, n.end, 'class'); break;
         case 'flags': add(n.start, n.end, 'look'); break;
-        case 'comment': add(n.start, n.end, 'esc'); break;
+        case 'comment': case 'skipped': add(n.start, n.end, 'esc'); break;
         case 'anchor': add(n.start, n.end, 'anchor'); break;
         case 'backref': add(n.start, n.end, 'ref'); break;
-        case 'char': if (n.end - n.start > 1) add(n.start, n.end, 'esc'); break;
+        case 'char': if (n.end - n.start > 1 && !n.quoted) add(n.start, n.end, 'esc'); break;
         case 'literal':
           // まとめた文字列の中の \. などのエスケープにも色を付ける
           for (const part of n.parts || []) if (part.end - part.start > 1) add(part.start, part.end, 'esc');
@@ -1827,5 +2035,5 @@
     };
   }
 
-  global.RegexExplain = { parse, explain, tokens, RegexParseError, escapeHtml: esc };
+  global.RegexExplain = { parse, checkJs, explain, tokens, RegexParseError, escapeHtml: esc };
 })(window);
