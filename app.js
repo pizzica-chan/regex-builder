@@ -4,6 +4,11 @@
   const { explain, RegexParseError, escapeHtml: esc } = window.RegexExplain;
   const $ = (id) => document.getElementById(id);
 
+  // 直前の操作がタッチか。最初はおもな入力の種類で決める。
+  // タッチのときは、入力欄を選ぶとキーボードが出て画面が半分隠れるので、文字を打つとき以外は選ばない
+  let touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  document.addEventListener('pointerdown', (e) => { touch = e.pointerType === 'touch'; }, { capture: true, passive: true });
+
   const patternEl = $('pattern');
   const testEl = $('test-input');
   const flagBoxes = [...document.querySelectorAll('.flags input[type="checkbox"]')];
@@ -375,14 +380,21 @@
     owner.removeAttribute('aria-describedby');
   }
 
+  // フォーカスの枠を出す場面（おもにキーボードの操作）か。:focus-visible のない古いブラウザでは、いつも true にする
+  function byKeyboard(el) {
+    try { return el.matches(':focus-visible'); } catch (_) { return true; }
+  }
+
   // focusEl を渡すと、el の中のその要素にフォーカスが来たときにも出す（フラグの label と checkbox のように）
   function attachTip(el, item, code, focusEl = el) {
     if (!item.desc) return;
-    el.addEventListener('mouseenter', () => showTip(el, item, code, focusEl));
-    focusEl.addEventListener('focus', () => showTip(el, item, code, focusEl));
+    // タッチでは mouseenter とクリックが続けて起き、出してもすぐ閉じるので出さない
+    el.addEventListener('mouseenter', () => { if (!touch) showTip(el, item, code, focusEl); });
+    // キーボードでフォーカスが来たときだけ出す（「行ごとに判定する」に切り替えるボタンのように、押したあとにフォーカスを移すときは出さない）
+    focusEl.addEventListener('focus', () => { if (byKeyboard(focusEl)) showTip(el, item, code, focusEl); });
     el.addEventListener('mouseleave', () => hideTip(focusEl));
     focusEl.addEventListener('blur', () => hideTip(focusEl));
-    // タッチ操作では mouseleave が起きないので、押したら閉じる
+    // 押したら閉じる
     el.addEventListener('click', () => hideTip(focusEl));
   }
 
@@ -408,17 +420,26 @@
     if (el.value !== text) replaceRange(el, 0, el.value.length, text);
   }
 
+  // タッチの画面で、書き換えのために入力欄を選んだときは、選ぶ前の状態に戻してキーボードを出さない。
+  // typing は書き換える前から正規表現の入力欄で文字を打っていたか。カーソルの位置は入力欄を選んでいなくても残る
+  function closeKeyboard(typing) {
+    if (touch && !typing && document.activeElement) document.activeElement.blur();
+  }
+
   // select を渡すと、入れた文字列のその範囲を選んだ状態にする（書き換えてほしい部分を示すため）
   function insertText(text, select) {
+    const typing = document.activeElement === patternEl;
     const s = patternEl.selectionStart ?? patternEl.value.length;
     const e = patternEl.selectionEnd ?? s;
     replaceRange(patternEl, s, e, text);
     if (select) patternEl.setSelectionRange(s + select[0], s + select[1]);
     else patternEl.setSelectionRange(s + text.length, s + text.length);
+    if (!select) closeKeyboard(typing);
     update();
   }
 
   function wrapSelection(open, close) {
+    const typing = document.activeElement === patternEl;
     const s = patternEl.selectionStart ?? patternEl.value.length;
     const e = patternEl.selectionEnd ?? s;
     const selected = patternEl.value.slice(s, e);
@@ -432,6 +453,7 @@
     } else {
       patternEl.setSelectionRange(s + open.length, s + open.length);
     }
+    if (selected || !open.includes('name')) closeKeyboard(typing);
     update();
   }
 
@@ -490,8 +512,11 @@
 
   // 中身に合わせて textarea の高さを変える。textarea の中でスクロールしなくなるので、重ねた色付きの層と文字の位置がずれない
   function autosize(el) {
+    const y = window.scrollY;
     el.style.height = 'auto';
     el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
+    // 高さを測るあいだにページが短くなり、下のほうを見ていると表示が上に動くことがあるので戻す
+    if (window.scrollY !== y) window.scrollTo(window.scrollX, y);
   }
 
   function watchWidth(el) {
@@ -501,6 +526,38 @@
       lastWidth = el.clientWidth;
       autosize(el);
     }).observe(el);
+  }
+
+  // 正規表現の欄が画面の高さの 6 割を超えたら、画面の上に固定しない（固定すると、下の欄がほとんど見えなくなる）
+  const MAX_DOCK_RATIO = 0.6;
+  function fitDock() {
+    const dock = document.querySelector('.pattern-dock');
+    const tall = dock.offsetHeight > document.documentElement.clientHeight * MAX_DOCK_RATIO;
+    if (tall === dock.classList.contains('tall')) return;
+    dock.classList.toggle('tall', tall);
+    // 書いている途中で固定をやめると、入力欄が画面の外に出ることがある
+    if (tall && document.activeElement === patternEl) patternEl.scrollIntoView({ block: 'nearest' });
+  }
+
+  // 上の欄の高さが変わっても、見ている場所を動かさない。多くのブラウザは自動でするが、しないもの（Safari など）では、ずれた分だけ動かす。
+  // 縦一列の画面では「部品」の欄がいちばん下にあるので、しないと、部品を押すたびにボタンの位置が動く
+  function keepPlace() {
+    if (window.CSS && CSS.supports && CSS.supports('overflow-anchor', 'auto')) return;
+    const heights = new Map();
+    const observer = new ResizeObserver((entries) => {
+      const dockBottom = Math.max(0, document.querySelector('.pattern-dock').getBoundingClientRect().bottom);
+      let shift = 0;
+      for (const { target } of entries) {
+        const r = target.getBoundingClientRect();
+        const before = heights.get(target);
+        heights.set(target, r.height);
+        if (before === undefined || document.activeElement === testEl) continue;
+        // 高さが変わる前に、画面の上（固定した欄の後ろ）に隠れていた欄だけを数える
+        if (r.top + before <= dockBottom) shift += r.height - before;
+      }
+      if (shift) window.scrollBy(0, shift);
+    });
+    for (const card of document.querySelectorAll('.board > .card')) observer.observe(card);
   }
 
   // ---------- 正規表現の入力欄の色分け ----------
@@ -513,10 +570,13 @@
     const n = src.length;
     const kind = new Array(n).fill('');
     for (const [s, e, k] of pv.tokens) for (let i = s; i < e && i < n; i++) kind[i] = k;
+    // タッチで部品を入れているあいだは入力欄を選ばず、カーソルが見えないので、部品が入る位置に線を引く
+    const caret = touch && n && document.activeElement !== patternEl ? patternEl.selectionEnd : -1;
     const keyAt = (i) => {
+      const at = i === caret ? ' caret' : '';
       const hl = pv.hover && i >= pv.hover[0] && i < pv.hover[1] ? ' hl' : '';
       const err = i === pv.errPos ? ' err' : '';
-      return (kind[i] ? `tok-${kind[i]}` : '') + hl + err;
+      return (kind[i] ? `tok-${kind[i]}` : '') + hl + err + at;
     };
     let html = '';
     let i = 0;
@@ -530,6 +590,7 @@
     }
     // 誤りの場所が末尾（閉じ括弧が足りないなど）のときは、末尾に印を出す
     if (pv.errPos != null && pv.errPos >= n) html += '<span class="err-end"></span>';
+    else if (caret === n) html += '<span class="caret-end"></span>';
     patternView.innerHTML = html;
   }
 
@@ -1153,6 +1214,12 @@
     const select = (tr) => {
       const m = tv.matches[Number(tr.dataset.match)];
       if (!m) return;
+      // タッチでは、テスト文字列の欄を選ぶとキーボードが出るので、枠を付けるだけにする
+      if (touch) {
+        tr.focus({ preventScroll: true });
+        focusMatch(Number(tr.dataset.match));
+        return;
+      }
       testEl.focus({ preventScroll: true });
       testEl.setSelectionRange(m.index, m.index + m.text.length);
     };
@@ -1238,8 +1305,8 @@
         $('match-count').innerHTML = `一致しませんでした。各行を別々の文字列として調べると、${stats.shown}行のうち ${stats.hits}行が一致します。` +
           '<button type="button" id="switch-to-lines" class="head-button">行ごとに判定する</button>';
       } else {
-        $('match-count').textContent = matches.length
-          ? `${matches.length}${matches.length >= MAX_MATCHES ? '件以上' : '件'}の一致${re.global ? '' : '（g フラグがないので、最初の1件だけ）'}。表の行にマウスを乗せると、上の文字列の対応する一致に枠が付きます。`
+        $('match-count').innerHTML = matches.length
+          ? `${matches.length}${matches.length >= MAX_MATCHES ? '件以上' : '件'}の一致${re.global ? '' : '（g フラグがないので、最初の1件だけ）'}。表の行<span class="by-mouse">にマウスを乗せる</span><span class="by-touch">を押す</span>と、上の文字列の対応する一致に枠が付きます。`
           : '一致しませんでした。';
       }
       renderMatchTable(matches);
@@ -1442,6 +1509,7 @@
     setValue(patternEl, s.pattern);
     setFlags(s.flags);
     setLineMode(s.lineMode);
+    closeKeyboard(false);
     update();
   }
 
@@ -1516,6 +1584,7 @@
       setValue(testEl, p.test);
       setValue(patternEl, forDialect(p, 'pattern'));
       setFlags(p.flags);
+      closeKeyboard(false);
       update();
       toast(`例「${p.name}」を読み込みました`, () => restore(before));
     });
@@ -1575,9 +1644,13 @@
     document.addEventListener('selectionchange', () => {
       if (document.activeElement === patternEl) markCurrentRow();
     });
-    patternEl.addEventListener('blur', markCurrentRow);
+    patternEl.addEventListener('blur', () => { markCurrentRow(); renderPatternView(); });
+    patternEl.addEventListener('focus', renderPatternView);
     watchWidth(patternEl);
     watchWidth(testEl);
+    new ResizeObserver(fitDock).observe(document.querySelector('.pattern-dock'));
+    window.addEventListener('resize', fitDock);
+    keepPlace();
   }
 
   setupDialect();

@@ -38,7 +38,7 @@
           <span class="slash">/</span>
           <div class="editor pattern-editor">
             <div id="pattern-view" class="editor-view" aria-hidden="true"></div>
-            <textarea id="pattern" rows="1" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="正規表現のパターン" placeholder="ここに正規表現を書くか、部品を押す"></textarea>
+            <textarea id="pattern" rows="1" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" aria-label="正規表現のパターン" placeholder="ここに正規表現を書くか、部品を押す"></textarea>
           </div>
           <span class="slash">/</span>
           <span id="flag-view" class="flag-view"></span>
@@ -54,11 +54,11 @@
             <label><input type="checkbox" value="y"> y<span class="flag-desc"> 位置固定</span></label>
           </fieldset>
           <div class="tool-buttons">
-            <select id="preset" aria-label="例を読み込む">
-              <option value="">例を読み込む…</option>
+            <select id="preset" aria-label="例を選ぶ">
+              <option value="">例を選ぶ</option>
             </select>
             <button type="button" id="copy-pattern" title="入力欄の正規表現を、そのままコピー">コピー</button>
-            <!-- とても狭い画面では、ボタンを 1 行に収めるため、wide-only の部分を出さない（読み上げは aria-label の名前を使う） -->
+            <!-- 狭い画面では、ボタンを 1 行に収めるため、wide-only の部分を出さない（読み上げは aria-label の名前を使う） -->
             <button type="button" id="copy-literal" aria-label="コードでコピー" title="/…/flags の形でコピー">コード<span class="wide-only">でコピー</span></button>
             <button type="button" id="copy-link" aria-label="共有 URL" title="今の状態を開く URL をコピー">共有<span class="wide-only"> URL</span></button>
             <button type="button" id="clear" title="正規表現を消す（Ctrl+Z で戻せます）">消去</button>
@@ -81,14 +81,14 @@
           <div class="custom">
             <h3>文字をそのまま入れる</h3>
             <div class="inline-form">
-              <input id="literal-text" type="text" placeholder="例: example.com" aria-label="そのまま入れる文字" data-submit="literal-add">
+              <input id="literal-text" type="text" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" placeholder="例: example.com" aria-label="そのまま入れる文字" data-submit="literal-add">
               <button type="button" id="literal-add">追加</button>
             </div>
             <p class="hint">. や ( のように正規表現で特別な意味を持つ記号には、その文字そのものに一致するよう \ を付けて入れます。Enter キーでも追加できます。</p>
 
             <h3>文字の集まりから 1文字</h3>
             <div class="inline-form">
-              <input id="class-text" type="text" placeholder="例: a-z0-9_" aria-label="文字の集まり" data-submit="class-add">
+              <input id="class-text" type="text" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" placeholder="例: a-z0-9_" aria-label="文字の集まり" data-submit="class-add">
               <button type="button" id="class-add">どれか</button>
               <button type="button" id="class-neg-add">以外</button>
             </div>
@@ -118,7 +118,7 @@
         <!-- 「くわしく」と「ほかの言語で使うと」は、最初は閉じておく。開け閉めはブラウザに覚えておく（app.js の setupFolds） -->
         <details id="tree-box" class="fold">
           <summary>くわしく</summary>
-          <p class="hint">項目にマウスを乗せると、上の正規表現の入力欄で、対応する部分に色が付きます。入力欄の中にカーソルを置くと、その位置の項目に色が付きます。</p>
+          <p class="hint">項目<span class="by-mouse">にマウスを乗せる</span><span class="by-touch">を押す</span>と、上の正規表現の入力欄で、対応する部分に色が付きます。入力欄の中にカーソルを置くと、その位置の項目に色が付きます。</p>
           <div id="tree" class="tree"></div>
         </details>
         <details id="porta-box" class="fold" hidden>
@@ -138,7 +138,7 @@
         </div>
         <div class="editor test-editor">
           <div id="test-view" class="editor-view" aria-hidden="true"></div>
-          <textarea id="test-input" rows="5" spellcheck="false" aria-label="テスト文字列" placeholder="ここに文字列を入れると、一致した部分に色が付きます"></textarea>
+          <textarea id="test-input" rows="5" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" aria-label="テスト文字列" placeholder="ここに文字列を入れると、一致した部分に色が付きます"></textarea>
         </div>
         <p id="match-count" class="match-count"></p>
         <div id="line-panel" class="line-panel" hidden>

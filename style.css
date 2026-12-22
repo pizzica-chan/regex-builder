@@ -73,12 +73,17 @@
 
 * { box-sizing: border-box; }
 
+/* iPhone の Safari は、横向きのときに textarea 以外の文字だけを大きくすることがある。重ねた層と文字の位置がずれるので止める */
+html { -webkit-text-size-adjust: 100%; }
+
 body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
   font-family: system-ui, "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif;
   line-height: 1.6;
+  /* 正規表現のような切れ目のない長い文字の並びを折り返し、狭い画面でページが横にはみ出さないようにする */
+  overflow-wrap: break-word;
 }
 
 .site-header, .main {
@@ -177,6 +182,8 @@ h3 { margin: 16px 0 6px; font-size: 0.95rem; }
 @media (max-height: 560px) {
   .pattern-dock { position: static; }
 }
+/* 長い正規表現で、この欄が画面の高さの大半を占めるときも固定しない（app.js の fitDock が付ける） */
+.pattern-dock.tall { position: static; }
 
 .pattern-row {
   display: flex;
@@ -238,6 +245,15 @@ h3 { margin: 16px 0 6px; font-size: 0.95rem; }
 .pattern-editor .tok-group2 { color: var(--tok-group2); }
 .pattern-editor .tok-look { color: var(--tok-look); }
 .pattern-editor .tok-ref { color: var(--tok-ref); }
+/* タッチの画面で入力欄を選んでいないときに、部品が入る位置を示す線（文字の位置を変えないように影で描く） */
+.pattern-editor .caret { box-shadow: -2px 0 0 var(--accent); }
+.pattern-editor .caret-end {
+  display: inline-block;
+  width: 0;
+  height: 1.2em;
+  vertical-align: text-bottom;
+  box-shadow: 0 0 0 1px var(--accent);
+}
 .pattern-editor .hl { background: var(--hover); border-radius: 3px; }
 .pattern-editor .err {
   background: var(--error-bg);
@@ -334,9 +350,15 @@ button:hover { border-color: var(--accent); }
   .tool-buttons button, .tool-buttons select { padding: 4px 8px; }
   .site-header .lead { font-size: 0.9rem; }
 }
-/* とても狭い画面では、ボタンの名前を短くして（「コードでコピー」を「コード」、「共有 URL」を「共有」）、例の一覧を選べる幅を残す */
-@media (max-width: 480px) {
+/* 狭い画面では、ボタンの名前を短くして（「コードでコピー」を「コード」、「共有 URL」を「共有」）、例の一覧の幅を残す */
+@media (max-width: 560px) {
   .tool-buttons .wide-only { display: none; }
+}
+/* とても狭い画面では、ボタンの文字も小さくする。例の一覧は「例を選ぶ」が読める幅を残し、それでも入らなければ折り返す */
+@media (max-width: 480px) {
+  .tool-buttons { flex-wrap: wrap; gap: 4px 3px; }
+  .tool-buttons button { font-size: 0.85rem; padding: 5px; }
+  .tool-buttons select { flex: 1 1 5.8rem; min-width: 5.8rem; padding: 4px; }
 }
 
 /* 配置のメニュー */
@@ -481,6 +503,14 @@ button:hover { border-color: var(--accent); }
   color: var(--muted);
 }
 .tree ul.alt { list-style: none; padding-left: 1.2em; }
+/* 幅が狭い画面では、入れ子の字下げを減らし、説明の幅が足りなければ右の .src を次の行に回す */
+@media (max-width: 560px) {
+  .tree ol { padding-left: 1.35em; }
+  .tree ul.alt { padding-left: 0.6em; }
+  .tree .row { flex-wrap: wrap; gap: 0 12px; }
+  .tree .row > span { flex: 1 1 8em; }
+  .tree .src { flex-shrink: 1; min-width: 0; max-width: 100%; margin-left: auto; }
+}
 .tree ul.alt > li + li::before {
   content: "または";
   display: block;
@@ -494,7 +524,10 @@ button:hover { border-color: var(--accent); }
   background: var(--lit-bg);
   padding: 0 4px;
   border-radius: 4px;
-  white-space: pre;
+  /* 空白をそのまま見せながら、長い文字列は折り返す */
+  white-space: pre-wrap;
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
 }
 .x-arrow { color: var(--muted); font-weight: normal; margin: 0 2px; }
 .x-or {
@@ -551,10 +584,13 @@ button:hover { border-color: var(--accent); }
 table { border-collapse: collapse; font-size: 0.9rem; min-width: 100%; }
 th, td { border-bottom: 1px solid var(--border); padding: 4px 10px; text-align: left; vertical-align: top; }
 th { color: var(--muted); font-weight: normal; white-space: nowrap; }
-td code { font-family: var(--mono); background: var(--lit-bg); padding: 0 4px; border-radius: 4px; white-space: pre-wrap; }
+td code { font-family: var(--mono); background: var(--lit-bg); padding: 0 4px; border-radius: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
 td .none { color: var(--muted); }
 table.matches tbody tr[data-match] { cursor: pointer; }
 table.matches tbody tr[data-match]:hover, table.matches tbody tr[data-match]:focus { background: var(--accent-weak); outline: none; }
+/* 長い文字列は折り返して、ほかの列を画面の外に押し出さないようにする。折り返しても読める幅は残す */
+table.matches td:nth-child(n+3) { min-width: 8em; }
+table.lines td:nth-child(2) { min-width: 9em; }
 .swatch {
   display: inline-block;
   width: 10px;
@@ -603,10 +639,30 @@ table.lines .line-result { white-space: nowrap; }
 /* 幅が狭い画面では、期待の 2 つのボタンを縦に並べ、結果の言葉も折り返して、表が横にはみ出しにくくする */
 @media (max-width: 560px) {
   table.lines th, table.lines td { padding: 4px 6px; }
-  table.lines .line-result, #line-table td.verdict { white-space: normal; }
+  table.lines .line-result, #line-table td.verdict { white-space: normal; min-width: 5.5em; }
   .expect { flex-direction: column; }
   .expect button:first-child { border-radius: 6px 6px 0 0; }
   .expect button:last-child { border-radius: 0 0 6px 6px; margin-left: 0; margin-top: -1px; }
+}
+/* とても狭い画面では、列を横に並べきれないので、1 行分を縦に並べる（上から、行の中身、結果と判定、期待のボタン） */
+@media (max-width: 480px) {
+  table.lines, table.lines tbody { display: block; }
+  table.lines thead { display: none; }
+  table.lines tr {
+    display: grid;
+    grid-template-columns: 2.2em minmax(0, 1fr) auto;
+    padding: 4px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  table.lines td { border-bottom: 0; }
+  table.lines td:first-child { grid-column: 1; grid-row: 1 / span 3; }
+  table.lines td:nth-child(2) { grid-column: 2 / span 2; min-width: 0; }
+  table.lines td.line-result { grid-column: 2; grid-row: 2; }
+  table.lines td.verdict { grid-column: 3; grid-row: 2; }
+  table.lines td:nth-child(4) { grid-column: 2 / span 2; grid-row: 3; }
+  .expect { flex-direction: row; }
+  .expect button:first-child { border-radius: 6px 0 0 6px; }
+  .expect button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; margin-top: 0; }
 }
 #line-table tr.ok .verdict { color: var(--ok); font-weight: 600; }
 #line-table tr.ng .verdict { color: var(--error); font-weight: 600; }
@@ -622,13 +678,16 @@ table.lines .line-result { white-space: nowrap; }
   clip: rect(0 0 0 0);
 }
 
+/* left: 50% で中央に寄せると、幅が画面の半分までに縮むので、左右の端を決めて中央に寄せる */
 .toast-area {
   position: fixed;
   bottom: 20px;
-  left: 50%;
+  left: 16px;
+  right: 16px;
   z-index: 30;
-  transform: translateX(-50%);
-  max-width: calc(100vw - 32px);
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
 }
 .toast {
   display: flex;
@@ -639,6 +698,17 @@ table.lines .line-result { white-space: nowrap; }
   padding: 6px 8px 6px 14px;
   border-radius: 6px;
   font-size: 0.9rem;
+  min-width: 0;
+  pointer-events: auto;
+}
+/* 長い正規表現を入れた知らせが画面を覆わないように、3 行までにする */
+.toast span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .toast button {
   padding: 2px 10px;
@@ -700,6 +770,10 @@ table.lines .line-result { white-space: nowrap; }
   color: var(--muted);
 }
 .dialect-select select { font-size: 0.9rem; }
+/* iPhone の Safari は、文字が 16px より小さい入力欄を選ぶと画面を拡大するので、狭い画面では 16px にする */
+@media (max-width: 820px) {
+  .dialect-select select { font-size: 1rem; }
+}
 .dialect-engine { margin: -4px 0 8px; }
 .flags label[hidden], .slash[hidden], .flag-view[hidden] { display: none; }
 
@@ -739,7 +813,7 @@ table.lines .line-result { white-space: nowrap; }
 ul.porta-why { margin: 0; padding-left: 1.2em; }
 ul.porta-why li + li { margin-top: 2px; }
 @media (max-width: 560px) {
-  .porta > li { grid-template-columns: 1fr auto; }
+  .porta > li { grid-template-columns: minmax(0, 1fr) auto; }
   .porta-why { grid-column: 1 / -1; }
 }
 
@@ -761,3 +835,20 @@ ul.porta-why li + li { margin-top: 2px; }
   tab-size: 4;
 }
 .sample-code.steps { white-space: pre-wrap; }
+
+/* 説明の文のうち、マウスの操作とタッチの操作で言い方が違う部分 */
+.by-touch { display: none; }
+@media (hover: none) {
+  .by-mouse { display: none; }
+  .by-touch { display: inline; }
+}
+
+/* タッチの画面では、小さいボタンや見出しを指で押しやすい高さにする */
+@media (pointer: coarse) {
+  .flags label { padding: 3px 0; }
+  .flags input { width: 18px; height: 18px; vertical-align: -3px; }
+  .head-button { padding: 5px 12px; }
+  .mode-switch span { padding: 5px 12px; }
+  .expect button { padding: 5px 10px; }
+  .fold > summary, .sample > summary { padding: 6px 0; }
+}
