@@ -636,16 +636,8 @@ table.lines .line-result { white-space: nowrap; }
   color: var(--accent);
   font-weight: 600;
 }
-/* 幅が狭い画面では、期待の 2 つのボタンを縦に並べ、結果の言葉も折り返して、表が横にはみ出しにくくする */
+/* 狭い画面では、列を横に並べきれないので、1 行分を縦に並べる（上から、行の中身、結果と判定、期待のボタン） */
 @media (max-width: 560px) {
-  table.lines th, table.lines td { padding: 4px 6px; }
-  table.lines .line-result, #line-table td.verdict { white-space: normal; min-width: 5.5em; }
-  .expect { flex-direction: column; }
-  .expect button:first-child { border-radius: 6px 6px 0 0; }
-  .expect button:last-child { border-radius: 0 0 6px 6px; margin-left: 0; margin-top: -1px; }
-}
-/* とても狭い画面では、列を横に並べきれないので、1 行分を縦に並べる（上から、行の中身、結果と判定、期待のボタン） */
-@media (max-width: 480px) {
   table.lines, table.lines tbody { display: block; }
   table.lines thead { display: none; }
   table.lines tr {
@@ -654,15 +646,12 @@ table.lines .line-result { white-space: nowrap; }
     padding: 4px 0;
     border-bottom: 1px solid var(--border);
   }
-  table.lines td { border-bottom: 0; }
+  table.lines td { border-bottom: 0; padding: 4px 6px; }
   table.lines td:first-child { grid-column: 1; grid-row: 1 / span 3; }
   table.lines td:nth-child(2) { grid-column: 2 / span 2; min-width: 0; }
   table.lines td.line-result { grid-column: 2; grid-row: 2; }
   table.lines td.verdict { grid-column: 3; grid-row: 2; }
   table.lines td:nth-child(4) { grid-column: 2 / span 2; grid-row: 3; }
-  .expect { flex-direction: row; }
-  .expect button:first-child { border-radius: 6px 0 0 6px; }
-  .expect button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; margin-top: 0; }
 }
 #line-table tr.ok .verdict { color: var(--ok); font-weight: 600; }
 #line-table tr.ng .verdict { color: var(--error); font-weight: 600; }
