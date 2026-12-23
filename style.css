@@ -834,6 +834,12 @@ ul.porta-why li + li { margin-top: 2px; }
 
 /* タッチの画面では、小さいボタンや見出しを指で押しやすい高さにする */
 @media (pointer: coarse) {
+  /* 長押しで説明を出すものは、長押しで文字が選ばれないようにする */
+  .chip, .flags label, .mode-switch label, .inline-form button {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
   .flags label { padding: 3px 0; }
   .flags input { width: 18px; height: 18px; vertical-align: -3px; }
   .head-button { padding: 5px 12px; }

@@ -259,7 +259,7 @@
     });
   }
 
-  // ---------- 部品の説明（マウスを乗せたときに出す） ----------
+  // ---------- 部品の説明（マウスを乗せるか、タッチで長押ししたときに出す） ----------
 
   const tipEl = document.createElement('div');
   tipEl.id = 'part-tip';
@@ -369,8 +369,11 @@
     const h = tipEl.offsetHeight;
     const left = Math.max(margin, Math.min(r.left, window.innerWidth - w - margin));
     let top = r.bottom + gap;
-    // 下に入りきらなければ、ボタンの上に出す
-    if (top + h > window.innerHeight - margin && r.top - gap - h > margin) top = r.top - gap - h;
+    // 下に入りきらなければ、ボタンの上に出す。長押しのときは、下だと手に隠れるので、入るなら上に出す
+    const bottomLimit = window.innerHeight - margin;
+    if ((pinned || top + h > bottomLimit) && r.top - gap - h > margin) top = r.top - gap - h;
+    // 上にも下にも入りきらなければ、ボタンに重ねる
+    else if (top + h > bottomLimit) top = Math.max(margin, bottomLimit - h);
     tipEl.style.left = `${left}px`;
     tipEl.style.top = `${top}px`;
   }
@@ -378,6 +381,50 @@
   function hideTip(owner) {
     tipEl.hidden = true;
     owner.removeAttribute('aria-describedby');
+  }
+
+  // 長押しで出した説明は、指を離しても読めるように残し、次にどこかを押したときに閉じる
+  const LONG_PRESS_MS = 500;
+  const LONG_PRESS_MOVE = 10; // 指がこれより動いたら、長押しとみなさない（px）
+  let pinned = null; // 長押しで説明を出している要素（読み上げの説明を付けた要素）
+  let pressed = null; // 長押しした要素。指を離したあとに起きるクリックを、押したことにしないために覚えておく
+
+  document.addEventListener('pointerdown', () => {
+    if (pinned) hideTip(pinned);
+    pinned = null;
+    pressed = null;
+  }, { capture: true, passive: true });
+  document.addEventListener('click', (e) => {
+    if (pressed && pressed.contains(e.target)) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    pressed = null;
+  }, true);
+
+  function attachLongPress(el, show, owner) {
+    let timer = null;
+    let x = 0;
+    let y = 0;
+    const cancel = () => clearTimeout(timer);
+    el.addEventListener('pointerdown', (e) => {
+      cancel();
+      if (e.pointerType !== 'touch' || !e.isPrimary) return;
+      x = e.clientX;
+      y = e.clientY;
+      timer = setTimeout(() => {
+        pinned = owner;
+        pressed = el;
+        show();
+      }, LONG_PRESS_MS);
+    });
+    el.addEventListener('pointermove', (e) => {
+      if (Math.hypot(e.clientX - x, e.clientY - y) > LONG_PRESS_MOVE) cancel();
+    });
+    // ページを動かし始めたときは pointercancel が起きる
+    for (const type of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(type, cancel);
+    // Android の長押しのメニューや文字の選択を出さない
+    el.addEventListener('contextmenu', (e) => { if (touch) e.preventDefault(); });
   }
 
   // フォーカスの枠を出す場面（おもにキーボードの操作）か。:focus-visible のない古いブラウザでは、いつも true にする
@@ -388,12 +435,15 @@
   // focusEl を渡すと、el の中のその要素にフォーカスが来たときにも出す（フラグの label と checkbox のように）
   function attachTip(el, item, code, focusEl = el) {
     if (!item.desc) return;
-    // タッチでは mouseenter とクリックが続けて起き、出してもすぐ閉じるので出さない
-    el.addEventListener('mouseenter', () => { if (!touch) showTip(el, item, code, focusEl); });
+    const show = () => showTip(el, item, code, focusEl);
+    // タッチでは mouseenter とクリックが続けて起き、出してもすぐ閉じるので、長押しで出す
+    el.addEventListener('mouseenter', () => { if (!touch) show(); });
+    attachLongPress(el, show, focusEl);
     // キーボードでフォーカスが来たときだけ出す（「行ごとに判定する」に切り替えるボタンのように、押したあとにフォーカスを移すときは出さない）
-    focusEl.addEventListener('focus', () => { if (byKeyboard(focusEl)) showTip(el, item, code, focusEl); });
-    el.addEventListener('mouseleave', () => hideTip(focusEl));
-    focusEl.addEventListener('blur', () => hideTip(focusEl));
+    focusEl.addEventListener('focus', () => { if (byKeyboard(focusEl)) show(); });
+    const leave = () => { if (!pinned) hideTip(focusEl); };
+    el.addEventListener('mouseleave', leave);
+    focusEl.addEventListener('blur', leave);
     // 押したら閉じる
     el.addEventListener('click', () => hideTip(focusEl));
   }
