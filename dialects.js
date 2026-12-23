@@ -68,6 +68,8 @@
     escChar: ['java', 'php', 'cs', 'sakura'], // \e
     dupNames: ['cs', 'go', 'sakura'], // 同じ名前のグループを 2 つ以上置ける
     nestedQuant: ['sakura'], // a** のように繰り返しを重ねられる
+    searchStart: ['java', 'php', 'cs', 'sakura'], // \G（このツールは対応していない）
+    quoteInClass: ['java', 'php', 'sakura'], // 文字クラスの中の \Q…\E（このツールは対応していない）
     anchorQuant: ['java', 'cs', 'go', 'sakura'], // ^* や \b+ のように、位置を表す部品を繰り返せる（意味は変わらない）
     unknownLetterEscape: ['js', 'sakura'], // \q のような、意味のない英字のエスケープを文字として読む
     classNested: ['java', 'sakura'], // [a[b]] と [a-z&&[^b]]
@@ -84,6 +86,10 @@
     keepOut: ['php', 'sakura'], // \K（このツールは対応していない）
     notNewline: ['php'], // \N（改行以外の 1 文字）
   };
+
+  // (?x) のように書けるが、このツールが対応していないフラグ。ここにも ims にもない文字は、その言語では誤りになる（実際の結果）。
+  // サクラエディタは調べていないので、どの文字も「対応していない」とする
+  const INLINE_FLAGS_KNOWN = { python: 'aux', java: 'Udux', php: 'JUnx', cs: 'nx', go: 'U' };
 
   // 後読みの中に書けるもの。any: 何でも / bounded: 最大の長さが決まっていればよい /
   // fixed-alt: 「または」の候補ごとに長さが決まっていればよい / fixed: 全体の長さが 1 つに決まっていること
@@ -615,6 +621,11 @@
       return /[A-Za-z#]$/.test(name) ? `${name} ` : name;
     },
     can: (dialect, feature) => (FEATURES[feature] || []).includes(eng(dialect)),
+    // (?x) のように書けるフラグか（ims 以外で、このツールが対応していないもの）
+    knownInlineFlag: (dialect, flag) => {
+      const known = INLINE_FLAGS_KNOWN[eng(dialect)];
+      return !known || known.includes(flag);
+    },
     lookbehind: (dialect) => LOOKBEHIND[eng(dialect)] || null,
     set: (kind, dialect) => (typeof SETS[kind] === 'string' ? SETS[kind] : SETS[kind][eng(dialect)]),
     dotExcludes: (dialect) => DOT_EXCLUDES[eng(dialect)],

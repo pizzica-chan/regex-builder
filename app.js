@@ -158,10 +158,23 @@
     return v;
   }
 
-  // POSIX の文字クラス。中では \ が文字になるので、] は先頭、[ と ^ は後ろ、- は最後に置いて、文字として読ませる
+  // POSIX の文字クラス。a-z のような範囲と [:digit:] のような名前は、そのまま入れる。
+  // 中では \ が文字になるので、] は先頭、[ と ^ は後ろ、- は最後に置いて、文字として読ませる。範囲の端にあるときも、範囲から外して同じように置く
   function posixClass(v, neg) {
-    const chars = [...new Set([...v])];
-    const rest = chars.filter((c) => !']-^['.includes(c));
+    const special = ']-^[';
+    const items = new Set();
+    for (const [part, from, to] of v.matchAll(/\[:[a-z]+:\]|([^])-([^])|[^]/gu)) {
+      if (from === undefined) { items.add(part); continue; } // 1 文字か [:digit:]
+      let lo = from.codePointAt(0);
+      let hi = to.codePointAt(0);
+      // z-a のような逆の範囲は、誤りと分かるように、範囲のまま入れる。] などは、範囲の端に書ける [.].] の形にする
+      if (lo > hi) items.add([from, to].map((c) => (special.includes(c) ? `[.${c}.]` : c)).join('-'));
+      while (lo <= hi && special.includes(String.fromCodePoint(lo))) items.add(String.fromCodePoint(lo++));
+      while (hi >= lo && special.includes(String.fromCodePoint(hi))) items.add(String.fromCodePoint(hi--));
+      if (lo <= hi) items.add(lo === hi ? String.fromCodePoint(lo) : `${String.fromCodePoint(lo)}-${String.fromCodePoint(hi)}`);
+    }
+    const chars = [...items];
+    const rest = chars.filter((c) => !special.includes(c));
     let body = (chars.includes(']') ? ']' : '') + rest.join('') + (chars.includes('[') ? '[' : '') +
       (chars.includes('^') ? '^' : '') + (chars.includes('-') ? '-' : '');
     if (!neg && body === '^') return '\\^'; // [^] は「以外」の書き始めになる
@@ -389,11 +402,14 @@
   let pinned = null; // 長押しで説明を出している要素（読み上げの説明を付けた要素）
   let pressed = null; // 長押しした要素。指を離したあとに起きるクリックを、押したことにしないために覚えておく
 
-  document.addEventListener('pointerdown', () => {
+  function unpin() {
     if (pinned) hideTip(pinned);
     pinned = null;
     pressed = null;
-  }, { capture: true, passive: true });
+  }
+  document.addEventListener('pointerdown', unpin, { capture: true, passive: true });
+  // タブレットにつないだキーボードを使い始めたときも閉じる。残しておくと、フォーカスを移しても説明が消えない
+  document.addEventListener('keydown', unpin, true);
   document.addEventListener('click', (e) => {
     if (pressed && pressed.contains(e.target)) {
       e.preventDefault();
@@ -1485,7 +1501,8 @@
       if (marks) p.set('e', marks);
     }
     if (lineModeEl.checked) p.set('l', '1');
-    const hash = p.toString();
+    // 最後が . や * などの記号だと、チャットやメールに貼ったとき、そこがリンクから外れることがあるので、% の書き方にする
+    const hash = p.toString().replace(/[-._*]$/, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
     history.replaceState(null, '', hash ? `#${hash}` : location.pathname + location.search);
   }
 
@@ -1645,12 +1662,13 @@
       copy(src, `正規表現をコピーしました: ${src}`);
     });
     $('copy-literal').addEventListener('click', () => {
-      if (isJs()) {
+      if (isJs() && patternEl.value) {
         if (!lastRe) { toast('正しい正規表現がありません'); return; }
         copy(lastRe.toString(), `${lastRe.toString()} をコピーしました`);
         return;
       }
       const src = patternEl.value;
+      if (!src) { toast('正規表現がありません'); return; }
       try {
         window.RegexExplain.parse(src, currentFlags(), dialect);
       } catch (_) {
@@ -1677,10 +1695,17 @@
     patternEl.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) e.preventDefault();
     });
+    const fix = (s) => s.replace(/\r\n|\r|\n/g, '\\n');
+    // 貼り付けるときに置き換えておく。入れたあとで直すと、Ctrl+Z で前の中身に戻せなくなる
+    patternEl.addEventListener('paste', (e) => {
+      const text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+      if (!/[\r\n]/.test(text)) return;
+      e.preventDefault();
+      insertText(fix(text));
+    });
     patternEl.addEventListener('input', () => {
       if (/[\r\n]/.test(patternEl.value)) {
         const pos = patternEl.selectionStart;
-        const fix = (s) => s.replace(/\r\n|\r|\n/g, '\\n');
         const head = fix(patternEl.value.slice(0, pos));
         patternEl.value = head + fix(patternEl.value.slice(pos));
         patternEl.setSelectionRange(head.length, head.length);

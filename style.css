@@ -723,6 +723,10 @@ table.lines .line-result { white-space: nowrap; }
   line-height: 1.6;
   pointer-events: none;
 }
+/* スマートフォンを横に持ったときのように高さが足りない画面では、幅を広げて行数を減らす（説明の中はスクロールできない） */
+@media (max-height: 480px) {
+  .part-tip { max-width: min(600px, calc(100vw - 32px)); }
+}
 .part-tip[hidden] { display: none; }
 .part-tip p { margin: 6px 0 8px; }
 .tip-head { display: flex; align-items: baseline; gap: 8px; }

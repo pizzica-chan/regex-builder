@@ -14,6 +14,9 @@
 
   // ---------- 構文解析 ----------
 
+  // \ud83d\ude00 のように、2 つの \u で絵文字などの 1 文字を書く書き方（始めの \ を除いた形）
+  const SURROGATE_PAIR = /^u(d[89ab][0-9a-f]{2})\\u(d[c-f][0-9a-f]{2})/i;
+
   // u フラグがないときの古い 8進数の書き方を読む。0〜3 で始まれば 3 桁まで、4〜7 なら 2 桁まで
   function readLegacyOctal(digits) {
     const max = /[0-3]/.test(digits[0]) ? 3 : 2;
@@ -30,11 +33,13 @@
   }
 
   // 量指定子の付いていない文字が続くところを、1つの文字列にまとめる（parse と parsePosix で使う）
-  function mergeLiterals(items) {
+  function mergeLiterals(items, dialect) {
+    // Python は、\ud83d\ude00 と書いても絵文字 1 文字とはみなさず、何にも一致しない。つなぐと絵文字になるので、つながない（実際の結果）
+    const splitPair = (a, b) => dialect === 'python' && /[\ud800-\udbff]$/.test(a) && /^[\udc00-\udfff]/.test(b);
     const out = [];
     for (const it of items) {
       const prev = out[out.length - 1];
-      if (it.type === 'char' && prev && (prev.type === 'char' || prev.type === 'literal')) {
+      if (it.type === 'char' && prev && (prev.type === 'char' || prev.type === 'literal') && !splitPair(prev.value, it.value)) {
         // parts は、まとめる前の 1 文字ずつの範囲（入力欄の色分けで、エスケープを見分けるのに使う）
         out[out.length - 1] = {
           type: 'literal',
@@ -307,7 +312,8 @@
     // 絵文字などを 2 つの単位（UTF-16）に分けて読む言語。JavaScript は u フラグがないとき
     const codeUnits = isJs ? !unicode : D.codeUnits(dialect);
     // u フラグがなく、名前付きグループが 1 つもないとき、JavaScript は \k を文字の k として扱う
-    const hasNamedGroups = /\(\?<(?![=!])/.test(src);
+    // 文字クラスの中や、\( のあとの ?<n> は、グループではない
+    const hasNamedGroups = /\(\?<(?![=!])/.test(src.replace(/\\[^]|\[(?:\\[^]|[^\]\\])*\]/g, ' '));
     const groupNames = [];
     const namedRefs = [];
     const numRefs = [];
@@ -387,7 +393,7 @@
         }
         items.push(atom);
       }
-      return { type: 'seq', items: mergeLiterals(items), start, end: i };
+      return { type: 'seq', items: mergeLiterals(items, dialect), start, end: i };
     }
 
     function parseAtom() {
@@ -616,6 +622,8 @@
           modOff = m[2] || '';
           i += m[0].length;
         }
+      } else if (/^\*(?:[A-Za-z]|:[^)])[^)]*\)/.test(rest) && dialect === 'php') {
+        err('このツールは、(*SKIP) や (*UTF)、(*atomic:…) のような、(* で始まる書き方には対応していません', start);
       } else if (rest.startsWith('?')) {
         const look = /^\?(?:[=!]|<[=!])/.exec(rest);
         if (/^\?<?\*/.test(rest) && dialect === 'php') {
@@ -663,6 +671,8 @@
           return { type: 'comment', start, end: i };
         } else if (rest.startsWith('?|') && dialect === 'php') {
           err('このツールは、(?|…)（「または」の候補ごとにグループの番号をそろえる書き方）には対応していません', start);
+        } else if (/^\?C(?:\d+|(["'`^%#$])(?:(?!\1).|\1\1)*\1|\{(?:[^}]|\}\})*\})?\)/s.test(rest) && dialect === 'php') {
+          err('このツールは、(?C)（途中で関数を呼ぶ書き方）には対応していません', start);
         } else if (/^\?(?:R|[+-]?\d|&|P>)/.test(rest) && (dialect === 'php' || dialect === 'sakura')) {
           err('このツールは、(?1) や (?R) のような部分式の呼び出しには対応していません', start);
         } else {
@@ -685,12 +695,26 @@
             m = [signs[0], [...on].join(''), [...off].join(''), signs[2]];
           }
           if (!m) err('「(?」のあとの書き方が正しくありません');
+          // C# は、フラグの大文字と小文字を区別しない（(?I) は (?i) と同じ。実際の結果）
+          if (dialect === 'cs') m = [m[0], m[1].toLowerCase(), m[2] && m[2].toLowerCase(), m[3]];
           // Go と Python は、(?-) や (?i-:…) のように - のあとにフラグがないものを誤りにする。
           // Python、C#、サクラエディタは、フラグのない (?) も誤りにする（実際の結果）
           if ((dialect === 'go' || dialect === 'python') && m[2] === '' && !caret) err(`${dsub}では、- のあとにフラグを書きます`, start);
           if (['python', 'cs', 'sakura'].includes(dialect) && m[3] === ')' && !m[1] && m[2] === undefined) err(`${dsub}では、(? のあとにフラグを書きます`, start);
+          // (?i-i) のように同じフラグを付けて外すと、外すほうが残る。Python は誤りにする（実際の結果）
+          if (m[2] && [...m[1]].some((x) => m[2].includes(x))) {
+            if (dialect === 'python') err('Python では、同じフラグを付けると同時に外すことはできません', start);
+            m[1] = [...m[1]].filter((x) => !m[2].includes(x)).join('');
+          }
+          // (?i) のように範囲を区切らない書き方は、Python では正規表現の先頭にしか書けない。
+          // (?i)(?m) のように並べたり、コメントのあとに書いたりするのは受け付ける（実際の結果）
+          const onlyFlagsBefore = /^(?:\(\?[a-zA-Z-]*\)|\(\?#[^)]*\))*$/.test(src.slice(0, start));
+          if (m[3] === ')' && can('inlineFlags') && !can('inlineFlagsMiddle') && !onlyFlagsBefore) {
+            err(`${dsub}では、(?i) のようなフラグは正規表現の先頭にしか書けません`, start);
+          }
           const letters = m[1] + (m[2] || '');
           const bad = [...letters].find((f) => !'ims'.includes(f));
+          if (bad && !D.knownInlineFlag(dialect, bad)) err(`${dsub}では (?${bad}) のフラグは使えません（使えるのは i、m、s）`);
           if (bad === 'x') err('このツールは、x フラグ（空白を無視する書き方）には対応していません');
           if (bad) err(`このツールは、(?${bad}) のフラグには対応していません（使えるのは i、m、s）`);
           if (m[3] === ':') {
@@ -701,9 +725,6 @@
           } else {
             // (?i) のように範囲を区切らない書き方。書いた位置から、グループの終わりまで効く
             if (!can('inlineFlags')) err(`${dsub}では (?i) のようなフラグの書き方は使えません`, start);
-            // Python は、正規表現の先頭に (?i)(?m) のように並べたり、コメントのあとに書いたりするのは受け付ける（実際の結果）
-            const onlyFlagsBefore = /^(?:\(\?[a-zA-Z-]*\)|\(\?#[^)]*\))*$/.test(src.slice(0, start));
-            if (!can('inlineFlagsMiddle') && !onlyFlagsBefore) err(`${dsub}では、(?i) のようなフラグは正規表現の先頭にしか書けません`, start);
             if (dialect === 'python' && m[2] !== undefined && !caret) err('Python では、先頭の (?i) の書き方でフラグを外す（-）ことはできません', start);
             i += m[0].length;
             return { type: 'flags', on: m[1], off: m[2] || '', start, end: i };
@@ -767,6 +788,7 @@
         // Python の \Z は文字列の末尾だけ（ほかの言語の \z と同じ）
         return { type: 'anchor', kind: c === 'Z' && dialect === 'python' ? 'strEnd' : kind, start, end: i };
       }
+      if (c === 'G' && !can('searchStart')) err(`${dsub}では \\G は使えません`, start);
       if (c === 'G') err('このツールは \\G（探し始めた位置）には対応していません', start);
       if (/[1-9]/.test(c)) {
         const digits = /^\d+/.exec(src.slice(i))[0];
@@ -845,10 +867,11 @@
       if (c === 'g' && can('gref')) {
         const tail = src.slice(i);
         let m;
-        if ((m = /^g\{(-?\d+)\}/.exec(tail)) || (can('grefBare') && (m = /^g(-?\d+)/.exec(tail)))) {
-          const n = Number(m[1]);
-          // -1 は、ここより前で最後に始まったグループ
-          const index = n < 0 ? groupCount + 1 + n : n;
+        if ((m = /^g\{(-?\d+)\}/.exec(tail)) || (can('grefBare') && (m = /^g(?:([+-]?\d+)|\{(\+\d+)\})/.exec(tail)))) {
+          const num = m[1] || m[2];
+          const n = Number(num);
+          // -1 は、ここより前で最後に始まったグループ、+1 は、ここより後ろで最初に始まるグループ（+1 と書けるのは PHP だけ）
+          const index = n < 0 ? groupCount + 1 + n : num[0] === '+' && n ? groupCount + n : n;
           if (n === 0 || index < 1) err(`${m[0]} が指すグループはありません`, start);
           i += m[0].length;
           const ref = { type: 'backref', index, raw: String(index), start, end: i };
@@ -864,12 +887,6 @@
         if (/^g[<']/.test(tail)) err('このツールは、\\g<name> のような部分式の呼び出しには対応していません', start);
       }
       // PHP の \N は、改行（LF）以外の 1 文字（s フラグにかかわらない）。\N{2} の {2} は回数、\N{U+3042} は文字コード（実際の結果）
-      if (c === 'N' && can('notNewline') && (km = /^N\{U\+([0-9a-fA-F]+)\}/.exec(src.slice(i)))) {
-        const cp = parseInt(km[1], 16);
-        if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) err('PHP では、この文字コードは書けません', start);
-        i += km[0].length;
-        return { type: 'char', value: String.fromCodePoint(cp), start, end: i };
-      }
       if (c === 'N' && can('notNewline') && (src[i + 1] !== '{' || /^N\{\d+(?:,\d*)?\}/.test(src.slice(i)))) {
         i++;
         return { type: 'class', negate: true, items: [{ type: 'char', value: '\n', start, end: i }], start, end: i };
@@ -936,6 +953,11 @@
           if (unicode && (m = /^u\{([0-9a-fA-F]+)\}/.exec(rest))) {
             i += m[0].length;
             return { type: 'char', value: String.fromCodePoint(parseInt(m[1], 16)), start, end: i };
+          }
+          // u フラグがあると、\ud83d\ude00 は、絵文字 1 文字になる（繰り返しや文字クラスの範囲でも）
+          if (unicode && (m = SURROGATE_PAIR.exec(rest))) {
+            i += m[0].length;
+            return { type: 'char', value: String.fromCharCode(parseInt(m[1], 16), parseInt(m[2], 16)), start, end: i };
           }
           if ((m = /^u([0-9a-fA-F]{4})/.exec(rest))) {
             i += m[0].length;
@@ -1005,6 +1027,10 @@
         }
         err('\\x のあとに16進数の数字が要ります', start);
       }
+      // Java も、\ud83d\ude00 を絵文字 1 文字として読む（実際の結果）
+      if (c === 'u' && dialect === 'java' && (m = SURROGATE_PAIR.exec(rest))) {
+        return charAt(String.fromCharCode(parseInt(m[1], 16), parseInt(m[2], 16)).codePointAt(0), m[0].length);
+      }
       if (c === 'u' && (m = /^u([0-9a-fA-F]{4})/.exec(rest)) && can('uHex4')) return charAt(parseInt(m[1], 16), m[0].length);
       if (c === 'u' && can('uHex4')) err('\\u のあとには、16進数の数字が 4 桁要ります', start);
       if (c === 'u' && dialect !== 'sakura') err(`${dsub}では \\u0041 のような書き方は使えません${can('xBrace') ? '。\\x{41} と書きます' : ''}`, start);
@@ -1012,6 +1038,8 @@
         if (!(m = /^U([0-9a-fA-F]{8})/.exec(rest))) err('Python の \\U のあとには、16進数の数字が 8 桁要ります', start);
         return charAt(parseInt(m[1], 16), m[0].length);
       }
+      // PHP の \N{U+3042} は文字コード（文字クラスの中でも書ける）
+      if (c === 'N' && can('notNewline') && (m = /^N\{U\+([0-9a-fA-F]+)\}/.exec(rest))) return charAt(parseInt(m[1], 16), m[0].length);
       if (c === 'N' && rest[1] === '{' && can('namedChar')) err('このツールは、\\N{…}（文字の名前で書く書き方）には対応していません', start);
       if (c === 'c') {
         // Java は \c のあとの文字をそのまま使い（\cj は *）、ほかの言語は英字を大文字にしてから使う（\cj は LF）
@@ -1153,7 +1181,7 @@
         i++;
         if (i >= src.length) err('最後の「\\」のあとに文字がありません', start);
         if (src[i] === 'b' && !(dialect === 'java' || dialect === 'go')) { i++; return { type: 'char', value: '\b', start, end: i }; }
-        if (!isJs && src[i] === 'Q' && can('quoteQE')) {
+        if (!isJs && src[i] === 'Q' && can('quoteInClass')) {
           err('このツールは、文字クラスの中の \\Q…\\E には対応していません', start);
         }
         return parseCommonEscape(start, true);
@@ -1243,6 +1271,8 @@
     const err = (msg, pos) => { throw new RegexParseError(msg, pos); };
     const { ast: tree, groupCount: total } = parse(src, flags, 'js');
     const named = /"kind":"named"/.test(JSON.stringify(tree));
+    const names = new Set();
+    let dup = null;
     const checkProp = (n) => {
       try { new RegExp(`\\p{${n.value}}`, 'u'); } catch (_) { err(`JavaScript では \\p{${n.value}} という名前は使えません`, n.start); } // eslint-disable-line no-new
     };
@@ -1252,7 +1282,7 @@
       if (!unicode) return;
       if (!inClass && /^[{}\]]$/.test(raw)) err(`u フラグを付けると、${raw} を文字として使うときは \\${raw} と書きます`, n.start);
       if (raw[0] !== '\\') return;
-      const ok = /^\\(?:[\^$\\.*+?()[\]{}|/]|[fnrtv0]|c[A-Za-z]|x[\da-fA-F]{2}|u[\da-fA-F]{4}|u\{[\da-fA-F]+\})$/.test(raw) || (inClass && /^\\[b-]$/.test(raw));
+      const ok = /^\\(?:[\^$\\.*+?()[\]{}|/]|[fnrtv0]|c[A-Za-z]|x[\da-fA-F]{2}|u[\da-fA-F]{4}|u\{[\da-fA-F]+\})$/.test(raw) || SURROGATE_PAIR.test(raw.slice(1)) || (inClass && /^\\[b-]$/.test(raw));
       if (raw === '\\0' && /\d/.test(src[n.end] || '')) err('u フラグを付けると、\\01 のような8進数の書き方は使えません。\\x01 のように書きます', n.start);
       if (!ok) err(`u フラグを付けると、${raw === '\\' ? src.slice(n.start, n.end + 1) : raw} という書き方は使えません`, n.start);
     };
@@ -1262,6 +1292,10 @@
         const look = t.type === 'group' && /look/.test(t.kind);
         if (t.type === 'anchor') err('JavaScript では、位置を表す部品（^ や \\b など）は繰り返せません', n.qStart);
         if (look && (unicode || t.kind.endsWith('behind'))) err(`${unicode ? 'u フラグを付けると、' : 'JavaScript では、'}${t.kind.endsWith('behind') ? '後読み' : '先読み'}は繰り返せません`, n.qStart);
+      }
+      if (n.type === 'group' && n.name != null) {
+        if (names.has(n.name)) dup = dup || n;
+        names.add(n.name);
       }
       if (n.type === 'char') checkChar(n, false);
       if (n.type === 'uprop') checkProp(n);
@@ -1293,6 +1327,8 @@
         else if (v) walk(v);
       }
     })(tree);
+    // 新しいブラウザは「または」の別々の候補にある同じ名前を受け付けるので、ほかに誤りが見つからないときだけ知らせる
+    if (dup) err(`「${dup.name}」という名前のグループが2つあります`, dup.start);
   }
 
   // サクラエディタ（Onigmo）の後読みの中に書けないもの（tools/dialect-probe で実際に動かして調べた）
@@ -1397,13 +1433,16 @@
     '\b': 'バックスペース',
   };
 
+  // 絵文字などの片割れの説明に、JavaScript の u フラグのことを足すか。explain の始めに、言語に合わせて決める
+  let noteUFlag = true;
+
   function charName(ch) {
     if (CHAR_NAMES[ch]) return CHAR_NAMES[ch];
     const cp = ch.codePointAt(0);
     const hex = cp.toString(16).toUpperCase().padStart(4, '0');
     if (cp < 0x20 || cp === 0x7f) return `制御文字 U+${hex}`;
     if (ch.length === 1 && cp >= 0xd800 && cp <= 0xdfff) {
-      return `絵文字などの片割れ U+${hex}（u フラグがないと、1文字が2つに分かれる）`;
+      return `絵文字などの片割れ U+${hex}${noteUFlag ? '（u フラグがないと、1文字が2つに分かれる）' : ''}`;
     }
     return null;
   }
@@ -2059,6 +2098,7 @@
   };
 
   function explain(src, flags, dialect = 'js') {
+    noteUFlag = dialect === 'js';
     const { ast, groupCount, dialect: d } = parse(src, flags, dialect);
     const forced = d === 'js' ? '' : global.RegexDialects.forcedFlags(d);
     const ctx = { flags: flags + forced, groupCount, dialect: d };
