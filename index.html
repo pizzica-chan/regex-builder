@@ -15,10 +15,13 @@
   <header class="site-header">
     <div class="head-row">
       <h1>正規表現ビルダー</h1>
-      <details id="layout-menu" class="layout-menu">
-        <summary>配置：<span id="layout-current"></span></summary>
-        <div id="layout-picker" class="layout-picker" role="group" aria-label="欄の配置"></div>
-      </details>
+      <div class="head-tools">
+        <button type="button" id="download-local" title="このツールを 1 つの HTML ファイルとして保存します。保存したファイルをブラウザで開くと、インターネットにつながっていなくても使えます" hidden>ローカル版をダウンロード</button>
+        <details id="layout-menu" class="layout-menu">
+          <summary>配置：<span id="layout-current"></span></summary>
+          <div id="layout-picker" class="layout-picker" role="group" aria-label="欄の配置"></div>
+        </details>
+      </div>
     </div>
     <p class="lead">部品を選んで正規表現を組み立てると、意味を日本語で表示します。JavaScript・Python・Java・PHP・C#・PowerShell・Go・サクラエディタと、POSIX の ERE（grep -E）と BRE（grep）の書き方を切り替えられます。</p>
   </header>
@@ -174,6 +177,7 @@
   <script src="translate.js"></script>
   <script src="match-core.js"></script>
   <script src="layout.js"></script>
+  <script src="local-html.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -910,10 +910,22 @@
   let job = null; // 計算中か、ワーカーの読み込みを待っている仕事 { id, re, text, lines, resolve, message, timer }
   let jobSeq = 0;
 
+  // ワーカーの読み込み元。ローカル版（local-html.js で作る 1 つの HTML ファイル）では、HTML に入れてある中身から作る
+  let workerUrl = '';
+  function getWorkerUrl() {
+    if (!workerUrl) {
+      const parts = ['match-core.js', 'match-worker.js'].map((name) => document.querySelector(`script[data-file="${name}"]`));
+      workerUrl = parts.every(Boolean)
+        ? URL.createObjectURL(new Blob(parts.map((el) => `${el.textContent}\n`), { type: 'text/javascript' }))
+        : 'match-worker.js';
+    }
+    return workerUrl;
+  }
+
   function startWorker() {
     if (!workerUsable) return null;
     try {
-      const w = new Worker('match-worker.js');
+      const w = new Worker(getWorkerUrl());
       w.onmessage = (e) => {
         if (w !== worker) return;
         if (e.data.ready) {
@@ -1512,7 +1524,9 @@
     if (lineModeEl.checked) p.set('l', '1');
     // 最後が . や * などの記号だと、チャットやメールに貼ったとき、そこがリンクから外れることがあるので、% の書き方にする
     const hash = p.toString().replace(/[-._*]$/, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
-    history.replaceState(null, '', hash ? `#${hash}` : location.pathname + location.search);
+    const url = location.href.split('#')[0] + (hash ? `#${hash}` : '');
+    try { history.replaceState(null, '', url); } catch (_) { /* ファイルのまま開いたとき、アドレス欄を書き換えられないブラウザでも、使い続けられる */ }
+    return url;
   }
 
   function loadFromHash() {
@@ -1649,6 +1663,21 @@
     setDialect(saved || 'js', false);
   }
 
+  function setupDownload() {
+    const btn = $('download-local');
+    btn.hidden = !window.LocalHtml.available();
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try {
+        await window.LocalHtml.download();
+      } catch (e) {
+        console.error(e);
+        toast('ダウンロードできませんでした。通信の状態を確かめてください');
+      }
+      btn.disabled = false;
+    });
+  }
+
   function setupTools() {
     const sel = $('preset');
     buildPresets();
@@ -1688,9 +1717,9 @@
       copy(code, `${Dialects.subject(dialect)}の形でコピーしました: ${code}`);
     });
     $('copy-link').addEventListener('click', () => {
-      writeHash();
+      const url = writeHash();
       const note = testEl.value.length > MAX_SHARED_TEXT ? `（テスト文字列は ${MAX_SHARED_TEXT} 文字を超えるので、含めていません）` : '';
-      copy(location.href, `共有 URL をコピーしました${note}`);
+      copy(url, `共有 URL をコピーしました${note}`);
     });
     $('clear').addEventListener('click', () => {
       if (!patternEl.value) return;
@@ -1743,6 +1772,7 @@
   setupLines();
   setupMatchTable();
   setupTools();
+  setupDownload();
   setupSample();
   setupFolds();
   // 開いているタブのアドレス欄に共有 URL を貼ったときは、# のあとだけが変わり、ページは読み込み直されないので、ここで読み込む。

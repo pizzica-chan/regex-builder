@@ -4,7 +4,8 @@
  */
 'use strict';
 
-importScripts('match-core.js');
+// ローカル版（1 つの HTML ファイル）では、match-core.js の中身をこの前につないで動かすので、読み込まない
+if (!self.MatchCore) importScripts('match-core.js');
 
 self.onmessage = (e) => {
   const { id, source, flags, text, max, lines, groupMap, emptyMode, program } = e.data;
