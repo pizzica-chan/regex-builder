@@ -1772,7 +1772,6 @@
   setupLines();
   setupMatchTable();
   setupTools();
-  setupDownload();
   setupSample();
   setupFolds();
   // 開いているタブのアドレス欄に共有 URL を貼ったときは、# のあとだけが変わり、ページは読み込み直されないので、ここで読み込む。
@@ -1787,4 +1786,6 @@
     testEl.value = p.test;
   }
   update();
+  // 公開した直後は、前の版の index.html と新しい app.js が組み合わさることがある。ボタンがなくて止まっても、ほかの機能が動くように最後に置く
+  setupDownload();
 })();
