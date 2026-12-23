@@ -1396,13 +1396,22 @@
     return null;
   }
 
-  // 入力欄の色分けの範囲。書きかけで ) や ] が足りないときは、補って解析し、色分けを消さないようにする
+  // 入力欄の色分けの範囲。書きかけで ) や ] が足りないときは、補って解析し、色分けを消さないようにする。
+  // それでも解析できないときは、誤りの場所の手前までを色分けする
   function patternTokens(src, flags) {
     const { parse, tokens } = window.RegexExplain;
-    for (const tail of ['', ')', '))', ')))', ']', '])', ']))']) {
-      try {
-        return tokens(parse(src + tail, flags, dialect).ast).filter(([s]) => s < src.length);
-      } catch (_) { /* 次の補い方を試す */ }
+    const close = dialect === 'bre' ? '\\)' : ')';
+    let errPos = 0;
+    for (const len of [() => src.length, () => errPos]) {
+      const head = src.slice(0, len());
+      for (const tail of ['', ')', close, close.repeat(2), close.repeat(3), ']', `]${close}`, `]${close.repeat(2)}`]) {
+        try {
+          return tokens(parse(head + tail, flags, dialect).ast).filter(([s]) => s < head.length);
+        } catch (e) {
+          if (!tail && e instanceof RegexParseError) errPos = e.pos;
+        }
+      }
+      if (!errPos) break;
     }
     return [];
   }

@@ -36,6 +36,8 @@
   function mergeLiterals(items, dialect) {
     // Python は、\ud83d\ude00 と書いても絵文字 1 文字とはみなさず、何にも一致しない。つなぐと絵文字になるので、つながない（実際の結果）
     const splitPair = (a, b) => dialect === 'python' && /[\ud800-\udbff]$/.test(a) && /^[\udc00-\udfff]/.test(b);
+    // len は、絵文字などの長さが 2 の文字だけに付ける
+    const part = (n) => ({ start: n.start, end: n.end, ...(n.value.length > 1 ? { len: n.value.length } : {}) });
     const out = [];
     for (const it of items) {
       const prev = out[out.length - 1];
@@ -45,7 +47,7 @@
           type: 'literal',
           value: prev.value + it.value,
           ...(prev.stray || it.stray ? { stray: true } : {}),
-          parts: [...(prev.parts || [{ start: prev.start, end: prev.end }]), { start: it.start, end: it.end }],
+          parts: [...(prev.parts || [part(prev)]), part(it)],
           start: prev.start,
           end: it.end,
         };
@@ -1431,7 +1433,19 @@
     '\v': '垂直タブ',
     '\0': 'NUL文字',
     '\b': 'バックスペース',
+    '\u0085': '改行（U+0085）',
+    '\u00a0': '改行しない空白（U+00A0）',
+    '\u00ad': 'ソフトハイフン（U+00AD）',
+    '\u200b': 'ゼロ幅スペース（U+200B）',
+    '\u200c': 'ゼロ幅非接合子（U+200C）',
+    '\u200d': 'ゼロ幅接合子（U+200D）',
+    '\u2028': '行区切り（U+2028）',
+    '\u2029': '段落区切り（U+2029）',
+    '\ufeff': 'BOM（U+FEFF）',
   };
+  // そのまま表示しても見えない文字と、前の文字に重なる文字（濁点の結合文字など）
+  const UNSEEN = /[\p{C}\p{Z}\u115f\u1160\u2800\u3164\uffa0]/u;
+  const COMBINING = /\p{M}/u;
 
   // 絵文字などの片割れの説明に、JavaScript の u フラグのことを足すか。explain の始めに、言語に合わせて決める
   let noteUFlag = true;
@@ -1444,6 +1458,8 @@
     if (ch.length === 1 && cp >= 0xd800 && cp <= 0xdfff) {
       return `絵文字などの片割れ U+${hex}${noteUFlag ? '（u フラグがないと、1文字が2つに分かれる）' : ''}`;
     }
+    if (UNSEEN.test(ch)) return `見えない文字 U+${hex}`;
+    if (COMBINING.test(ch)) return `前の文字に重なる文字 U+${hex}`;
     return null;
   }
 
@@ -1457,7 +1473,8 @@
     let html = '';
     let buf = '';
     for (const ch of s) {
-      if (charName(ch)) {
+      // 結合文字やゼロ幅接合子は、前に文字があれば、つなげて表示する（家族の絵文字など）
+      if (charName(ch) && !(buf && /[\p{M}\u200c\u200d]/u.test(ch))) {
         if (buf) { html += `<code class="x-lit">${esc(buf)}</code>`; buf = ''; }
         html += charHtml(ch);
       } else {
@@ -1627,19 +1644,45 @@
     return charHtml(it.value);
   }
 
+  // 「b を除く」のように、英数字のあとには空白を入れる
+  const spaceAfter = (html) => (/[\x21-\x7e]$/.test(html.replace(/<[^>]*>/g, '')) ? ' ' : '');
+
   function classNoun(node, ctx) {
     const base = classNounBase(node, ctx);
     // C# の引き算（[a-z-[aeiou]]）
     if (!node.subtract) return base;
     const sub = classNoun(node.subtract, ctx);
-    // 「b を除く」のように、英数字のあとには空白を入れる
-    const sep = /[\x21-\x7e]$/.test(sub.replace(/<[^>]*>/g, '')) ? ' ' : '';
-    return `${base}（ただし、${sub}${sep}を除く）`;
+    return `${base}（ただし、${sub}${spaceAfter(sub)}を除く）`;
+  }
+
+  // \s と \S のように、2 つで全部の文字になる組が文字クラスに入っているか
+  const itemKey = (it) => (it.type === 'set' ? it.kind.replace(/^non/, '') : it.type === 'uprop' ? `p ${it.value}` : it.type === 'posix' ? `: ${it.name}` : null);
+  const itemNegated = (it) => (it.type === 'set' ? it.kind.startsWith('non') : !!it.negate);
+  function hasComplement(items) {
+    const seen = new Map();
+    return items.some((it) => {
+      const key = itemKey(it);
+      if (key === null) return false;
+      if (seen.has(key) && seen.get(key) !== itemNegated(it)) return true;
+      seen.set(key, itemNegated(it));
+      return false;
+    });
   }
 
   function classNounBase(node, ctx) {
     if (node.items.length === 0) {
       return node.negate ? anyCharNoun(true) : '存在しない文字（[] はどの文字にも一致しない）';
+    }
+    // [\s\S] は「空白、空白以外 のどれか」ではなく、任意の文字と説明する
+    if (hasComplement(node.items)) return node.negate ? '存在しない文字（どの文字にも一致しない）' : anyCharNoun(true);
+    // [^\W] は「…以外 以外の文字」ではなく、\w と同じ説明にする
+    // [^\W\d] は、\w から数字を除いたものとして説明する
+    const negated = node.negate ? node.items.filter((it) => itemKey(it) !== null && itemNegated(it)) : [];
+    if (negated.length === 1) {
+      const it = negated[0];
+      const noun = it.type === 'set' ? setNoun(it.kind.slice(3), ctx) : classItemHtml({ ...it, negate: false }, ctx);
+      const rest = node.items.filter((x) => x !== it).map((x) => classItemHtml(x, ctx)).join('、');
+      return rest ? `${noun}（ただし、${rest}${spaceAfter(rest)}を除く）` : noun;
     }
     const parts = node.items.map((it) => classItemHtml(it, ctx));
     if (node.negate) return `${parts.join('、')} 以外の文字`;
@@ -1930,6 +1973,8 @@
     const noun = singleNoun(one, ctx);
     const side = node.kind.endsWith('ahead') ? 'すぐ後ろ' : 'すぐ前';
     const neg = node.kind.startsWith('neg');
+    // (?!) は、わざと一致させないときの書き方
+    if (one.type === 'seq' && !one.items.length) return neg ? '〔どこにも一致しない〕' : '〔どこにでも一致する〕';
     if (noun) return `〔${side}が ${noun}${neg ? ' ではない' : ''}〕`;
     if (side === 'すぐ後ろ') return `〔すぐ後ろに ${inner} が${neg ? '続かない' : '続く'}〕`;
     return `〔すぐ前に ${inner} が${neg ? 'ない' : 'ある'}〕`;
@@ -1987,38 +2032,56 @@
   // 各手順は { html, start, end }。listType が 'alt' なら「または」で並ぶ候補、'steps' なら順に並ぶ部品
   function summarize(ast, ctx) {
     const unit = ctx.flags.includes('m') ? '行' : '文字列';
+    // m フラグは ^ と $ の意味だけを変えるので、「中から」では文字列と言う。grep とサクラエディタは 1 行ずつ探す
+    const byLine = !isJsCtx(ctx) && (DL().isPosix(ctx.dialect) || ctx.dialect === 'sakura');
+    const inside = byLine ? '行の中から' : '文字列の中から';
     const step = (n, html) => ({ html, start: n.start, end: n.end });
+    // JavaScript の y フラグは、途中を探さずに、決まった位置だけを調べる
+    const sticky = isJsCtx(ctx) && ctx.flags.includes('y');
+    const STICKY = '前の一致のすぐ後ろ（最初は文字列の先頭）から始まる';
     if (ast.type !== 'seq') {
       return {
-        scope: `${unit}の中から、次のどれかに一致する部分を探します。`,
+        scope: sticky ? `${STICKY}、次のどれかに一致します。` : `${inside}、次のどれかに一致する部分を探します。`,
         listType: 'alt',
         steps: ast.alts.map((a) => step(a, a.type === 'seq' && !a.items.length ? '何もない' : short(a, ctx))),
       };
     }
     let items = ast.items;
     const isAnchor = (n, kind) => n && n.type === 'anchor' && n.kind === kind;
+    // 始めの (?i) などは手順に残し、その後ろの ^ を先頭とみなす。ctx には始めのフラグが入っている
+    const isLead = (n) => n.type === 'flags' || n.type === 'comment';
+    const at = items.findIndex((n) => !isLead(n));
+    const lead = at < 0 ? items : items.slice(0, at);
+    items = items.slice(lead.length);
     const head = isAnchor(items[0], 'start');
     if (head) items = items.slice(1);
-    const tail = isAnchor(items[items.length - 1], 'end');
+    // 途中の (?m) などで ^ と $ の意味が変わるときは、末尾の $ を手順に残す
+    const tail = isAnchor(items[items.length - 1], 'end') && !items.some((n) => n.type === 'flags' && /m/.test(n.on + n.off));
     if (tail) items = items.slice(0, -1);
+    const empty = !items.length && !lead.some((n) => n.type === 'flags' && !(head || tail));
+    items = [...lead, ...items];
     // 文字だけの手順は、1 行で見ても文字だと分かるよう「という文字」を付ける。コメントは手順に入れない
     const steps = mapSeq(items, ctx, (n, c) => (/^(?:comment|skipped)$/.test(n.type) ? null
       : step(n, short(n, c) + (n.type === 'char' || n.type === 'literal' ? ' という文字' : '')))).filter(Boolean);
 
+    // Python などの $ は、最後の改行の直前にも一致する
+    const final = unit === '文字列' && !isJsCtx(ctx) && DL().dollarBeforeFinal(ctx.dialect);
     let scope;
-    if (!items.length) {
-      if (head && tail) scope = `空の${unit}にだけ一致します。`;
+    if (empty) {
+      if (head && tail) scope = final ? '空の文字列か、改行 1 つだけの文字列に一致します。' : `空の${unit}にだけ一致します。`;
       else if (head) scope = `${unit}の先頭の位置に一致します（文字は含みません）。`;
-      else if (tail) scope = `${unit}の末尾の位置に一致します（文字は含みません）。`;
+      else if (tail) scope = `${unit}の末尾${final ? '（最後の改行の直前も含む）' : ''}の位置に一致します（文字は含みません）。`;
       else scope = '空の正規表現です。どの位置にも、長さ 0 で一致します。';
     } else if (head && tail) {
-      scope = `${unit}全体が次の並びになっているときに一致します。`;
+      scope = `${unit}全体${final ? '（最後に改行が 1 つ余分にあってもよい）' : ''}が次の並びになっているときに一致します。`;
     } else if (head) {
       scope = `${unit}の先頭から始まる、次の並びに一致します。`;
     } else if (tail) {
-      scope = `${unit}の末尾で終わる、次の並びに一致します。`;
+      scope = `${unit}の末尾${final ? '（最後の改行の直前も含む）' : ''}で終わる、次の並びに一致します。`;
+    } else if (sticky) {
+      scope = `${STICKY}、次の並びに一致します。`;
     } else {
-      scope = `${unit}の中から、次の並びに一致する部分を探します。`;
+      scope = `${inside}、次の並びに一致する部分を探します。`;
     }
     return { scope, listType: 'steps', steps };
   }
@@ -2044,7 +2107,7 @@
         case 'alt':
           n.alts.forEach((a, k) => {
             walk(a, depth);
-            if (k < n.alts.length - 1) add(a.end, a.end + 1, 'alt');
+            if (k < n.alts.length - 1) add(a.end, n.alts[k + 1].start, 'alt'); // BRE では \| の 2 文字
           });
           break;
         case 'seq': n.items.forEach((it) => walk(it, depth)); break;
@@ -2063,7 +2126,7 @@
           const kind = n.kind.includes('look') ? 'look' : `group${depth % 3}`;
           add(n.start, n.body.start, kind);
           walk(n.body, depth + 1);
-          add(n.end - 1, n.end, kind);
+          add(n.body.end, n.end, kind); // BRE では \) の 2 文字
           break;
         }
         case 'class': case 'set': case 'uprop': case 'dot': case 'linebreak': add(n.start, n.end, 'class'); break;
@@ -2071,10 +2134,11 @@
         case 'comment': case 'skipped': add(n.start, n.end, 'esc'); break;
         case 'anchor': add(n.start, n.end, 'anchor'); break;
         case 'backref': add(n.start, n.end, 'ref'); break;
-        case 'char': if (n.end - n.start > 1 && !n.quoted) add(n.start, n.end, 'esc'); break;
+        // 絵文字は 1 文字でも長さが 2 なので、文字の長さより長く書いてあるときだけ、エスケープとみなす
+        case 'char': if (n.end - n.start > n.value.length && !n.quoted) add(n.start, n.end, 'esc'); break;
         case 'literal':
           // まとめた文字列の中の \. などのエスケープにも色を付ける
-          for (const part of n.parts || []) if (part.end - part.start > 1) add(part.start, part.end, 'esc');
+          for (const part of n.parts || []) if (part.end - part.start > (part.len || 1)) add(part.start, part.end, 'esc');
           break;
         default: break;
       }
